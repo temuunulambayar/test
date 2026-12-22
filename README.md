@@ -26,9 +26,9 @@ Zahlen über den Fischen: Grün ist Beute, Rot frisst dich, Gelb ist ungefähr g
 | `src/sim` | Spielregeln, KI, Spawns, Bosse. Kein DOM, fester 60-Hz-Takt, bei gleichem Seed reproduzierbar |
 | `src/data` | Fischarten, Gebiete, Bosse, Modi, Shop, Missionen (hier wird ausbalanciert und erweitert) |
 | `src/render` | WebGL2-Renderer. Alle Grafiken werden beim Start im Code gemalt und im Shader beleuchtet und animiert |
-| `src/audio` | Musik und Effekte, live mit WebAudio erzeugt |
+| `src/audio` | Ton ohne Audiodateien: `bank.js` berechnet beim Laden alle Klänge, `music.js` enthält die Stücke (Menü, fünf Gebiete, Boss, Niederlage), `sfx.js` die Effekte |
 | `src/core` | Mathematik, Spielstand, Missionsfortschritt |
-| `src/ui` | Menüs, HUD, Eingabe |
+| `src/ui` | Menüs, HUD, Eingabe, Vibration (`haptics.js`), Auftritte wie Niederlage, Boss und Belohnung (`moments.js`) |
 | `src/main.js` | Verbindet alles |
 
 **Multiplayer später:** `World` kennt beliebig viele Spieler (`addPlayer`, `setInput(id, …)`, `step`) und meldet Änderungen über `events`. Sie läuft unverändert in Node, könnte also auf einem Server rechnen. Netzwerkcode gibt es noch nicht; die Rivalen in der Rangliste sind KI-Gegner.
@@ -39,10 +39,14 @@ Die ganze Kurve steht in `src/data/difficulty.js`, eine Zeile je Evolutionsstufe
 
 Handys spielen bevorzugt im Querformat, Hochformat bleibt möglich.
 
+## Ton und Vibration
+
+Beides lässt sich in den Einstellungen getrennt abschalten. „Weniger Effekte“ beruhigt Menüs, Partikel und Bildschirmwackeln; die Systemeinstellung für reduzierte Bewegung wird ebenfalls beachtet. Vibration braucht einen Browser mit `navigator.vibrate` (Android). Safari auf dem iPhone bietet das Webseiten nicht an, dort ist der Schalter entsprechend beschriftet.
+
 ## Entwickeln
 
-- `npm test`: Simulation, Bosse, Modi, Challenges, Spielstand
-- `node tests/e2e.cjs desktop` (auch `phone`, `landscape`): bedient das echte Spiel im Browser. Braucht Playwright und ein laufendes `npm start`
+- `npm test`: Simulation, Bosse, Modi, Challenges, Spielstand, Tagesbelohnung, Täter-Erfassung, Vibration, Musik
+- `node tests/e2e.cjs desktop` (auch `phone`, `landscape`): bedient das echte Spiel im Browser. Ein zweites und drittes Argument wählen Bildordner und Teil (`shop`, `runde`, `modi`). Braucht Playwright und ein laufendes `npm start`
 - `npm run build`: erzeugt `dist/fish-io.html`
 
-Schriften: Lilita One und Nunito, beide SIL Open Font License (`assets/OFL-*.txt`).
+Schriften: Kanit und Nunito, beide SIL Open Font License (`assets/OFL-*.txt`).

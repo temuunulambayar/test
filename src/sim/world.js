@@ -1,6 +1,7 @@
 // Autoritative Simulation – ohne DOM, ohne Rendering. Läuft im Browser und in Node.
 // Multiplayer-tauglich: beliebig viele Spieler, Eingaben pro Spieler-ID (setInput), fester Tick (step),
 // Änderungen verlassen die Welt ausschließlich über events[] bzw. den lesbaren Zustand.
+import { killerInfo } from './killer.js';
 import { makeRng, clamp, angDiff, hypot, smooth, TAU } from '../core/math.js';
 import { SPECIES, STAGES, stageOf, lengthOf, formAt } from '../data/species.js';
 import { ZONES, WORLD_H } from '../data/zones.js';
@@ -234,7 +235,7 @@ export class World {
   }
   die(f, by) { if (f.dead) return; f.dead = true; f.killer = by; this.emit('die', { f, by }); this.onDeath(f, by); }
   onDeath(f, by) {
-    if (f.kind === 'player') { this.emit('playerDead', { f, by }); if (this.players.every((p) => p.dead)) this.over = true; }
+    if (f.kind === 'player') { this.emit('playerDead', { f, by, killer: killerInfo(f, by) }); if (this.players.every((p) => p.dead)) this.over = true; }
     if (f.kind === 'rival') this.emit('rivalDead', { f, by });
   }
   killBoss(b, by) {
@@ -278,7 +279,7 @@ export class World {
     const Hz = this.hazards;
     for (let i = Hz.length - 1; i >= 0; i--) {
       const h = Hz[i]; h.t += dt; let gone = false;
-      const hit = (p, dmg) => { if (p.inv > 0 || p.dash > 0) return; if (p.act.shield) { this.emit('block', { f: p }); p.inv = 0.5; return; } this.hurt(p, dmg, h.by); };
+      const hit = (p, dmg) => { if (p.inv > 0 || p.dash > 0) return; if (p.act.shield) { this.emit('block', { f: p }); p.inv = 0.5; return; } p.haz = true; this.hurt(p, dmg, h.by); p.haz = false; };
       const foes = this.fish.filter((f) => f.kind === 'player' && !f.dead);
       if (h.k === 'circle') { if (h.t >= h.warn) { this.emit('burst', { h }); for (const p of foes) if (hypot(p.x - h.x, p.y - h.y) < h.r + p.L * 0.15) { hit(p, h.dmg); p.ky -= 300; } gone = true; } }
       else if (h.k === 'ring') { h.r += h.v * dt; for (const p of foes) { const d = hypot(p.x - h.x, p.y - h.y); if (Math.abs(d - h.r) < 26 + p.L * 0.12 && !h.hit?.has(p.id)) { (h.hit ||= new Set()).add(p.id); if (p.dash <= 0) { hit(p, h.dmg); p.kx += ((p.x - h.x) / d) * 500; p.ky += ((p.y - h.y) / d) * 500; } } } gone = h.r > h.max; }

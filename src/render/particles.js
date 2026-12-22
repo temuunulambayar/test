@@ -5,7 +5,7 @@ const R = (a, b) => a + Math.random() * (b - a);
 
 export class Particles {
   constructor(max = 900) { this.max = max; this.a = []; }
-  add(o) { if (this.a.length >= this.max) this.a.splice(0, 20); this.a.push({ k: 0, x: 0, y: 0, vx: 0, vy: 0, life: 1, s: 10, g: 0, rot: 0, vr: 0, c: [1, 1, 1], al: 1, p: 0, dr: 1.5, up: 0, t: 0, asp: 1, back: false, ...o }); }
+  add(o) { if (this.calm && Math.random() < 0.6) return; if (this.a.length >= this.max) this.a.splice(0, 20); this.a.push({ k: 0, x: 0, y: 0, vx: 0, vy: 0, life: 1, s: 10, g: 0, rot: 0, vr: 0, c: [1, 1, 1], al: 1, p: 0, dr: 1.5, up: 0, t: 0, asp: 1, back: false, ...o }); }
   update(dt) {
     for (let i = this.a.length - 1; i >= 0; i--) {
       const p = this.a[i]; p.t += dt; if (p.t >= p.life) { this.a[i] = this.a[this.a.length - 1]; this.a.pop(); continue; }

@@ -53,7 +53,7 @@ export class Scene {
     this.initGlyphs(); this.setWorld(null); this.resize();
   }
   initGlyphs() {
-    const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); x.font = '58px "Lilita One", "Arial Black", sans-serif'; x.textBaseline = 'alphabetic'; x.lineJoin = 'round';
+    const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); x.font = 'italic 800 56px Kanit, "Arial Black", sans-serif'; x.textBaseline = 'alphabetic'; x.lineJoin = 'round';
     const chars = ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ÄÖÜäöüß.,!?+-−×%:’\'"()/&#_★♥'; this.gly = {}; let px = 6, py = 6;
     for (const ch of chars) { const w = x.measureText(ch).width; if (px + w + 22 > 1018) { px = 6; py += 88; } x.strokeStyle = '#000'; x.lineWidth = 15; x.strokeText(ch, px + 9, py + 62); x.fillStyle = '#fff'; x.fillText(ch, px + 9, py + 62); this.gly[ch] = { u: px / 1024, v: py / 1024, w: (w + 18) / 1024, h: 84 / 1024, a: w }; px += w + 22; }
     this.tGly = tex2d(this.gl, c);
@@ -103,7 +103,7 @@ export class Scene {
   onEvent(e, me) {
     const ps = this.ps, f = e.f, big = f ? f.L : 50, C = (h) => hex(h);
     const near = (o) => o && Math.abs(o.x - this.cam.x) < this.cam.h * this.asp * 0.7 + 300 && Math.abs(o.y - this.cam.y) < this.cam.h * 0.7 + 300;
-    const shake = (v) => { if (this.shakeOn) this.cam.sh = Math.min(30, Math.max(this.cam.sh, v)); };
+    const shake = (v) => { if (this.shakeOn && !this.calm) this.cam.sh = Math.min(30, Math.max(this.cam.sh, v)); };
     switch (e.t) {
       case 'eat': { if (!near(f)) break; const v = this.vis.get(f.id); this.ghosts.push({ f, v: v || {}, by: e.by, t: 0, x: f.x, y: f.y });
         const mx = e.by.x + Math.cos(e.by.ang) * e.by.L * 0.4, my = e.by.y + Math.sin(e.by.ang) * e.by.L * 0.4; ps.bubbles(mx, my, 6 + Math.min(10, big / 14), big * 0.3, [2 + big * 0.012, 4 + big * 0.035], big * 1.5 + 60);
@@ -158,7 +158,7 @@ export class Scene {
 
   frame(dt, me, alpha, hero) {
     const gl = this.gl, w = this.w, cam = this.cam, ps = this.ps; this.time += dt; this.asp = this.W / this.H; const T = this.time;
-    if (this.thumbs.length) this.runThumbs();
+    if (this.thumbs.length) this.runThumbs(); const fin = !!(hero && w); if (fin) { me = null; this.texts.length = 0; } // Niederlage: nur der Räuber im abgedunkelten Meer
     // Kamera
     if (me) {
       const x = lerp(me.px, me.x, alpha), y = lerp(me.py, me.y, alpha); let th = viewOf(me.S, me.L) * (w.boss ? 1.22 : 1) * (this.asp < 1 ? 1.32 : this.asp < 1.4 ? 1.12 : innerHeight < 520 ? 0.82 : 1); if (me.boosting) th *= 1.05;
@@ -167,12 +167,12 @@ export class Scene {
     } else if (!w) { cam.x = 2600 + Math.sin(T * 0.028) * 1500; cam.h = this.asp < 1 ? 1250 : 1000; cam.y = damp(cam.y, this.floor(cam.x) - (this.asp < 1 ? 420 : 330), 3, dt); }
     cam.sh = Math.max(0, cam.sh - dt * (cam.sh * 3 + 6)); const sh = cam.sh * (cam.h / 1000);
     const V = (this.view = { x: cam.x + Math.sin(T * 47) * sh, y: cam.y + Math.cos(T * 53) * sh, h: cam.h, w: cam.h * this.asp }); this.upx = V.h / (this.css || 700); const X0 = V.x - V.w / 2, X1 = V.x + V.w / 2, Y0 = V.y - V.h / 2, Y1 = V.y + V.h / 2;
-    this.palette(dt); const pal = this.pal, dk = w ? w.dark : 0; this.L = dk > 0 ? { ...pal, sunK: pal.sunK * (1 - dk * 0.75), ambK: pal.ambK * (1 - dk * 0.6), caus: pal.caus * (1 - dk) } : pal;
+    this.palette(dt); const pal = this.pal, dk = fin ? 0.62 : w ? w.dark : 0; this.L = dk > 0 ? { ...pal, sunK: pal.sunK * (1 - dk * 0.75), ambK: pal.ambK * (1 - dk * 0.6), caus: pal.caus * (1 - dk) } : pal;
     const dep = clamp(V.y / WORLD_H, 0, 1), fk = 1 - dk * 0.8; this.fogA = pal.mid.map((v, i) => lerp(lerp(v, pal.top[i], 0.35), v, dep) * fk); this.fogB = pal.bot.map((v, i) => lerp(pal.mid[i], v, 0.45 + dep * 0.4) * fk);
     // Lichter
     this.nl = 0; this.lp ||= new Float32Array(56); this.lc ||= new Float32Array(42);
     if (me && !me.dead) { const lk = me.perk === 'light' ? 1.7 : 1, dark = 1 - this.L.sunK; this.light(me.x, me.y, 320 * lk + me.L * 2.4, me.frenzy > 0 ? [1, 0.6, 0.25] : [0.65, 0.85, 1], (0.15 + dark * 0.75) * lk); if (me.act.shield) this.light(me.x, me.y, me.L * 2, [0.3, 0.6, 1], 1); if (me.act.poison) this.light(me.x, me.y, me.L * 3, [0.4, 1, 0.1], 1); }
-    if (w) { if (w.boss) this.light(w.boss.x, w.boss.y, w.boss.L * 1.1, hex(w.boss.def.col), 0.75 * w.boss.alpha); for (const h of w.hazards) if (h.k === 'bolt' || h.k === 'mine') this.light(h.x, h.y, h.r * 5, hex(h.col), 0.9); for (const f of w.fish) if ((f.sp.id === 'jelly' || f.sp.id === 'angler' || f.sp.id === 'lantern') && f.x > X0 - 300 && f.x < X1 + 300 && f.y > Y0 - 300 && f.y < Y1 + 300) this.light(f.x, f.y, f.L * 2.6 + 120, f.sp.id === 'angler' ? [0.5, 1, 0.85] : [0.25, 0.95, 0.9], 0.75); for (const it of w.items) if (it.open) this.light(it.x, it.y - 60, 420, [1, 0.75, 0.25], 1.2); }
+    if (w && !fin) { if (w.boss) this.light(w.boss.x, w.boss.y, w.boss.L * 1.1, hex(w.boss.def.col), 0.75 * w.boss.alpha); for (const h of w.hazards) if (h.k === 'bolt' || h.k === 'mine') this.light(h.x, h.y, h.r * 5, hex(h.col), 0.9); for (const f of w.fish) if ((f.sp.id === 'jelly' || f.sp.id === 'angler' || f.sp.id === 'lantern') && f.x > X0 - 300 && f.x < X1 + 300 && f.y > Y0 - 300 && f.y < Y1 + 300) this.light(f.x, f.y, f.L * 2.6 + 120, f.sp.id === 'angler' ? [0.5, 1, 0.85] : [0.25, 0.95, 0.9], 0.75); for (const it of w.items) if (it.open) this.light(it.x, it.y - 60, 420, [1, 0.75, 0.25], 1.2); }
 
     // 1) Wasser
     this.full('bg', this.fbg, (u) => { gl.uniform2f(u.uSize, V.w, V.h); gl.uniform1f(u.uRay, pal.rays * fk); gl.uniform1f(u.uSurf, pal.surf); gl.uniform1f(u.uStars, pal.stars); gl.uniform3fv(u.uTop, pal.top.map((v) => v * fk)); gl.uniform3fv(u.uMid, pal.mid.map((v) => v * fk)); gl.uniform3fv(u.uBot, pal.bot.map((v) => v * fk)); gl.uniform3fv(u.uRayC, pal.ray); gl.uniform1f(u.uH, WORLD_H); });
@@ -185,23 +185,23 @@ export class Scene {
 
     // 3) Meeresboden + Deko dahinter
     const vis = this.items.filter((it) => it.x > X0 - it.w && it.x < X1 + it.w), showFloor = Y1 > this.floor(V.x) - 1700;
-    if (showFloor) { for (const it of vis) if (it.d.big) this.putDeco(it, it.x, this.floor(it.x) + 40, 1, 0.4); this.drawDeco(0, 1); this.terrain(this.floor, X0 - 20, X1 + 20, 0); const back = vis.filter((i) => !i.d.big && !inFront(i)).sort((a, b) => a.z - b.z); for (const it of vis) if (!it.d.big && !it.crab) this.shadow(it.x, this.floor(it.x) + it.y + 2, it.w * 0.62, 0.42); if (w) { for (const f of w.fish) { if (f.dead || f.x < X0 - f.L || f.x > X1 + f.L) continue; const fy = this.floor(f.x), g = fy + 62 - f.y; if (g < 640) this.shadow(f.x, fy + 62, f.L * (0.42 + g * 0.0004), 0.5 * (1 - g / 640) * (f.kind === 'boss' ? f.alpha : 1)); } for (const it of w.items) if (it.k === 'chest') this.shadow(it.x, it.y + 14, 70, 0.5); } this.flushParts(); for (const it of back) this.putFloor(it, T); if (w) for (const it of w.items) if (it.k === 'chest') { const d = this.deco[it.open ? 'chestOpen' : 'chest'], h = (it.small ? 58 : 105) * (it.open ? 1.12 : 1) * (1 + (it.open ? 0 : 0.025 * Math.sin(T * 3))); this.bd.push(it.x, it.y + 16, h * d.asp, h, 0, 1, d.i, 0, ...d.uv, 1, 1, 1, 0, 0, 0, 1, it.open ? Math.min(1, it.life / 1.5) : 1); } this.drawDeco(0, 1); }
+    if (showFloor) { for (const it of vis) if (it.d.big) this.putDeco(it, it.x, this.floor(it.x) + 40, 1, 0.4); this.drawDeco(0, 1); this.terrain(this.floor, X0 - 20, X1 + 20, 0); const back = vis.filter((i) => !i.d.big && !inFront(i)).sort((a, b) => a.z - b.z); for (const it of vis) if (!it.d.big && !it.crab) this.shadow(it.x, this.floor(it.x) + it.y + 2, it.w * 0.62, 0.42); if (w && !fin) { for (const f of w.fish) { if (f.dead || f.x < X0 - f.L || f.x > X1 + f.L) continue; const fy = this.floor(f.x), g = fy + 62 - f.y; if (g < 640) this.shadow(f.x, fy + 62, f.L * (0.42 + g * 0.0004), 0.5 * (1 - g / 640) * (f.kind === 'boss' ? f.alpha : 1)); } for (const it of w.items) if (it.k === 'chest') this.shadow(it.x, it.y + 14, 70, 0.5); } this.flushParts(); for (const it of back) this.putFloor(it, T); if (w) for (const it of w.items) if (it.k === 'chest') { const d = this.deco[it.open ? 'chestOpen' : 'chest'], h = (it.small ? 58 : 105) * (it.open ? 1.12 : 1) * (1 + (it.open ? 0 : 0.025 * Math.sin(T * 3))); this.bd.push(it.x, it.y + 16, h * d.asp, h, 0, 1, d.i, 0, ...d.uv, 1, 1, 1, 0, 0, 0, 1, it.open ? Math.min(1, it.life / 1.5) : 1); } this.drawDeco(0, 1); }
 
     // 4) Effekte hinter Fischen, Fische, Aufsätze
-    if (w) { this.worldBack(w, me, T); } this.ambient(dt, V, X0, X1, Y0, Y1); ps.update(dt); ps.draw(this.bp, true); this.flushParts();
+    if (w && !fin) this.worldBack(w, me, T); this.ambient(dt, V, X0, X1, Y0, Y1); ps.update(dt); ps.draw(this.bp, true); this.flushParts();
     let spine = null; const labels = [];
-    if (w) spine = this.worldFish(w, me, dt, alpha, X0, X1, Y0, Y1, labels); if (hero) this.hero(hero, dt, V);
+    if (w && !fin) spine = this.worldFish(w, me, dt, alpha, X0, X1, Y0, Y1, labels); if (hero) spine = this.hero(hero, dt, V) || spine; else this.hk = 0;
     this.flushParts(); this.drawFish(spine); this.wear.forEach((o) => this.putWear(o)); this.drawDeco();
     // 5) Deko davor, Effekte davor
     if (showFloor) { for (const it of vis.filter((i) => !i.d.big && inFront(i)).sort((a, b) => a.z - b.z)) this.putFloor(it, T); this.drawDeco(0, 1); }
-    if (w) this.worldFront(w, me, T, V); this.motes(V, T); ps.draw(this.bp, false); this.flushParts();
+    if (w && !fin) this.worldFront(w, me, T, V); if (!this.calm) this.motes(V, T); ps.draw(this.bp, false); this.flushParts();
     { const ox = V.x * 1.45, f0 = V.y + (this.floor(V.x) - V.y) * 1.22 + 250 * us, fy = Math.max(f0, Y1 + 30 * us); if (f0 - 640 * us < Y1) { for (const it of this.front) { const x = V.x + (it.x - ox); if (x > X0 - 500 && x < X1 + 500) this.putDeco(it, x, fy, Math.min(1.5, us), 0.35, 0.16, w ? 0.7 : 0.96); } this.drawDeco(2.2); } }
 
     // 6) Nachbearbeitung
     if (this.q.bloom) { let src = this.f0; for (let i = 0; i < 5; i++) { const m = this.mip[i]; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.t); gl.disable(gl.BLEND); this.full('down', m, (u) => { gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPx, 1 / src.w, 1 / src.h); gl.uniform1f(u.uTh, i ? 0 : 0.92); }); src = m; } gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); for (let i = 4; i > 0; i--) { gl.bindTexture(gl.TEXTURE_2D, this.mip[i].t); this.full('up', this.mip[i - 1], (u) => { gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPx, 0.5 / this.mip[i].w, 0.5 / this.mip[i].h); gl.uniform1f(u.uK, 0.85); }); } gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     const fx = this.fx; fx.hurt = Math.max(0, fx.hurt - dt * 2); fx.flash = Math.max(0, fx.flash - dt * 1.8); fx.ink = damp(fx.ink, w && w.inkT > 0 ? 1 : 0, 2.5, dt); if (w && w.inkT > 0) w.inkT -= dt; const low = me && !me.dead && me.hp < me.maxHp * 0.3 && me.maxHp > 1 ? 0.35 + 0.2 * Math.sin(T * 7) : 0;
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.mip[0].t); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.f0.t); gl.disable(gl.BLEND);
-    this.full('post', null, (u) => { gl.uniform1i(u.uT, 0); gl.uniform1i(u.uB, 1); gl.uniform1f(u.uBloom, this.q.bloom ? 0.34 : 0); gl.uniform1f(u.uHurt, Math.max(fx.hurt, low)); gl.uniform1f(u.uInk, fx.ink < 0.01 ? 0 : fx.ink); gl.uniform1f(u.uDark, dk); const fl = fx.flash * 0.6; gl.uniform3f(u.uTintC, fl * 0.5 + (me?.frenzy > 0 ? 0.35 : 0), fl + (me?.frenzy > 0 ? 0.12 : 0), fl); gl.uniform2f(u.uCenter, me ? (me.x - V.x) / V.w + 0.5 : 0.5, me ? 0.5 - (me.y - V.y) / V.h : 0.5); gl.uniform1f(u.uAsp, this.asp); gl.uniform4f(u.uRf, this.q.scale < 0.6 ? 0 : pal.rays * fk * 0.5 * (1 - dep * 0.6), V.x * 0.00006, dep, V.w); gl.uniform3fv(u.uRayC, pal.ray); }); gl.enable(gl.BLEND);
+    this.full('post', null, (u) => { gl.uniform1i(u.uT, 0); gl.uniform1i(u.uB, 1); gl.uniform1f(u.uBloom, this.q.bloom ? 0.34 : 0); gl.uniform1f(u.uHurt, Math.max(fx.hurt, low)); gl.uniform1f(u.uInk, fx.ink < 0.01 ? 0 : fx.ink); gl.uniform1f(u.uDark, dk); const fl = fx.flash * 0.6; gl.uniform3f(u.uTintC, fl * 0.5 + (me?.frenzy > 0 ? 0.35 : 0), fl + (me?.frenzy > 0 ? 0.12 : 0), fl); gl.uniform2f(u.uCenter, fin ? hero.x : me ? (me.x - V.x) / V.w + 0.5 : 0.5, fin ? 1 - hero.y : me ? 0.5 - (me.y - V.y) / V.h : 0.5); gl.uniform1f(u.uAsp, this.asp); gl.uniform4f(u.uRf, this.q.scale < 0.6 ? 0 : pal.rays * fk * 0.5 * (1 - dep * 0.6), V.x * 0.00006, dep, V.w); gl.uniform3fv(u.uRayC, pal.ray); }); gl.enable(gl.BLEND);
     // 7) Beschriftung (über allem, ohne Bloom)
     for (const l of labels) this.text(...l); for (let i = this.texts.length - 1; i >= 0; i--) { const t = this.texts[i]; t.t += dt; if (t.t > t.life) { this.texts.splice(i, 1); continue; } const k = t.t / t.life, s = t.px * (k < 0.15 ? 0.5 + (k / 0.15) * 0.65 : 1.15 - Math.min(0.15, (k - 0.15) * 0.6)); this.text(t.s, t.x, t.y - k * 60 * this.upx, s, t.c, 1 - k ** 3); }
     if (this.bt.count) { const u = this.use('text'); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tGly); gl.uniform1i(u.uT, 0); this.bt.flush(); }
@@ -280,23 +280,27 @@ export class Scene {
 
   // ───────────── Menü-Fisch & Vorschaubilder
   hero(h, dt, V) {
-    this.wear = []; const T = this.time, s = (this.hs ||= { x: h.x, y: h.y, s: h.s, p: 0, ph: 0 }); for (const k of ['x', 'y', 's']) s[k] = damp(s[k], h[k], 6, dt); if (this.hk !== h.key) { this.hk = h.key; s.pop = 1; this.ps.bubbles(V.x + (s.x - 0.5) * V.w, V.y + (s.y - 0.5) * V.h, 18, V.h * 0.1, [3, 10], 200); } s.pop = Math.max(0, (s.pop || 0) - dt * 2.2); s.ph += dt * 5.2;
-    const L = s.s * V.h * (1 + 0.12 * Math.sin(s.pop * 9) * s.pop), x = V.x + (s.x - 0.5) * V.w + Math.sin(T * 0.7) * V.h * 0.012, y = V.y + (s.y - 0.5) * V.h + Math.sin(T * 1.1) * V.h * 0.014, up = SPECIES[h.sp].upright, ang = up ? 0 : Math.sin(T * 0.6) * 0.06; const bite = Math.max(0, Math.sin(T * 0.8) - 0.8) * 4;
-    const o = { layer: h.sp, anim: h.sp, x, y, ang, flip: 1, L, skin: h.skin, phase: s.ph, amp: 0.55, bend: Math.sin(T * 0.5) * 0.12, mouth: up ? 0 : Math.max(bite, TEETH[h.sp] ? 0.12 : 0), glow: 1.1, hat: h.hat, fin: h.fin };
-    if (h.aura && h.aura !== 'none') drawAura(this.bp, h.aura, x, y, L, T); this.bp.push(x, y, L * 0.8, 0, 0.5, 0.9, 1, 0.16, 0, 0, 0.7, 0); this.putFish(o); this.wear.push(o); emitTrail(this.ps, h.trail || 'none', x - L * 0.46, y, L, 0, T, dt * (h.trail && h.trail !== 'none' ? 34 : 8));
-    this.nl = 0; 
+    this.wear = []; const T = this.time, s = (this.hs ||= { x: h.x, y: h.y, s: h.s, ph: 0 }); if (this.hk !== h.key) { if (!this.hk || h.jump) Object.assign(s, { x: h.x, y: h.y, s: h.s * (h.jump ? 0.6 : 1) }); this.hk = h.key; s.pop = 1; this.ps.bubbles(V.x + (h.x - 0.5) * V.w, V.y + (h.y - 0.5) * V.h, 18, V.h * 0.1, [V.h * 0.003, V.h * 0.01], V.h * 0.2); }
+    for (const k of ['x', 'y', 's']) s[k] = damp(s[k], h[k], h.jump ? 2.6 : 6, dt); s.pop = Math.max(0, (s.pop || 0) - dt * 2.2); s.ph += dt * (h.jump ? 3.4 : 5.2);
+    const F = h.flip || 1, L = s.s * V.h * (1 + 0.12 * Math.sin(s.pop * 9) * s.pop), x = V.x + (s.x - 0.5) * V.w + Math.sin(T * 0.7) * V.h * 0.012, y = V.y + (s.y - 0.5) * V.h + Math.sin(T * 1.1) * V.h * 0.014, up = SPECIES[h.sp]?.upright, ang = (F < 0 && !up ? Math.PI : 0) + (up ? 0 : Math.sin(T * 0.6) * 0.06), bite = h.jump ? 0.3 + 0.55 * Math.max(0, Math.sin(T * 1.3)) ** 3 : Math.max(0, Math.sin(T * 0.8) - 0.8) * 4;
+    const o = { layer: h.layer || h.sp, anim: h.anim || h.sp, x, y, ang, flip: F, L, skin: h.skin, phase: s.ph, amp: h.jump ? 0.42 : 0.55, bend: Math.sin(T * 0.5) * 0.12, mouth: up ? 0 : Math.max(bite, TEETH[h.anim || h.sp] ? 0.12 : 0), glow: 1.1, hat: h.hat, fin: h.fin }; let spine = null;
+    if (h.spine) { const n = 26, len = L * 1.62; spine = new Float32Array(n * 2); for (let i = 0; i < n; i++) { const k = i / (n - 1); spine[i * 2] = x + F * len * (0.5 - k) * 0.82; spine[i * 2 + 1] = y + Math.sin(k * 7.5 - T * 1.8) * L * 0.13 * (0.25 + k); } o.batch = this.bs; }
+    // Seltene Stücke bekommen eine Bühne aus Licht
+    if (h.rar) { const c = hex(h.rar.c), k = h.rar.k; this.bp.push(x, y, L * (0.75 + k * 0.12), 0, c[0], c[1], c[2], 0.1 + k * 0.07, 0, 0, 0.8, 0); if (k > 1) for (let i = 0; i < 2; i++) { const u = (T * 0.22 + i / 2) % 1; this.bp.push(x, y, L * (0.35 + u * 0.55), 0, c[0], c[1], c[2], 0.22 * (1 - u) * Math.min(1, u * 5), 3, 0.05, 0.75, T); } if (k > 2) for (let i = 0; i < 4 + k * 3; i++) { const a = T * (0.35 + (i % 3) * 0.12) + i * 2.4, q = L * (0.42 + 0.16 * Math.sin(i * 1.7 + T * 0.5)); this.bp.push(x + Math.cos(a) * q, y + Math.sin(a) * q * 0.62, L * (0.035 + 0.03 * Math.abs(Math.sin(T * 2 + i))), a, i % 2 ? 1 : c[0], i % 2 ? 1 : c[1], i % 2 ? 1 : c[2], 0.9, 2, 0, 1, T); } }
+    if (h.aura && h.aura !== 'none') drawAura(this.bp, h.aura, x, y, L, T); this.bp.push(x, y, L * 0.8, 0, 0.5, 0.9, 1, 0.16, 0, 0, 0.7, 0); this.putFish(o); if (!h.spine) this.wear.push(o); emitTrail(this.ps, h.trail || 'none', x - F * L * 0.46, y, L, ang, T, dt * (h.trail && h.trail !== 'none' ? 34 : 8));
+    this.nl = 0; if (h.jump) { const c = hex(h.rim || '#ff4a5a'); this.light(x + F * L * 0.3, y - L * 0.45, L * 1.3, [1, 0.95, 0.9], 1.5); this.light(x - F * L * 0.35, y + L * 0.4, L * 1.2, c, 1.6); } return spine;
   }
   /** Vorschaubild in ein 2D-Canvas zeichnen (gesammelt vor dem nächsten Frame) */
   thumb(canvas, o) { this.thumbs.push([canvas, o]); }
   runThumbs() {
     const gl = this.gl, keep = [this.view, this.fogA, this.fogB, this.L, this.time]; let n = 0; this.view = { x: 0, y: 0, w: 2, h: 1 }; this.fogA = this.fogB = [0, 0, 0]; this.L = { ...PAL[0], caus: 0.25, sunK: 1.05 }; this.lp ||= new Float32Array(56); this.lc ||= new Float32Array(42); this.nl = 0; this.time = 2.2;
     while (this.thumbs.length && n++ < 7) {
-      const [c, o] = this.thumbs.shift(); if (!c.isConnected) { n--; continue; } const W = 2 * Math.floor(Math.min(this.W, 320, this.H * 2) / 2), H = W / 2; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);
+      const [c, o] = this.thumbs.shift(); if (!c.isConnected) { n--; continue; } const W = 2 * Math.floor(Math.min(this.W, o.big ? 640 : 320, this.H * 2) / 2), H = W / 2; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);
       this.wear = [];
       if (o.trail) { const tmp = new Particles(200); for (let i = 0; i < 70; i++) { emitTrail(tmp, o.trail, 0.25, 0, 0.9, 0, 0, 1); tmp.update(0.024); for (const p of tmp.a) p.x -= 0.022; } for (const p of tmp.a) p.back = false; tmp.draw(this.bp, false); this.flushParts(); }
       if (o.aura) { drawAura(this.bp, o.aura, 0, 0, 0.85, 2.2); this.flushParts(); }
       if (o.deco) { const d = this.deco[o.deco], h = 0.84, a = Math.min(h * d.asp, 1.6), hh = a / d.asp; this.bd.push(0, 0.44, a, hh, 0, 1, d.i, 0, ...d.uv, 1, 1, 1, 0, 0, 0, 1, 1); this.drawDeco(); } else { const up = SPECIES[o.sp].upright; this.putFish({ layer: o.sp, anim: o.sp, x: o.trail ? 0.42 : 0, y: 0, ang: 0, flip: 1, L: (o.trail ? 0.95 : up ? 1.62 : 1.56) * (o.aura ? 0.6 : 1), skin: o.skin || 0, phase: 2.2, amp: 0.4, mouth: TEETH[o.sp] ? 0.35 : 0, tint: o.dark ? [0.02, 0.05, 0.1] : undefined, glow: o.dark ? 0 : 1 }); this.drawFish(); }
-      const x = c.getContext('2d'); const cw = clamp(Math.ceil((c.clientWidth || 160) * devicePixelRatio), 48, 320); c.width = cw; c.height = Math.round(cw / 2); x.imageSmoothingQuality = 'high'; x.drawImage(this.canvas, 0, this.H - H, W, H, 0, 0, c.width, c.height);
+      const x = c.getContext('2d'); const cw = clamp(Math.ceil((c.clientWidth || 160) * devicePixelRatio), 48, o.big ? 640 : 320); c.width = cw; c.height = Math.round(cw / 2); x.imageSmoothingQuality = 'high'; x.drawImage(this.canvas, 0, this.H - H, W, H, 0, 0, c.width, c.height);
     }
     [this.view, this.fogA, this.fogB, this.L, this.time] = keep;
   }

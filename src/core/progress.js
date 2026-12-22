@@ -18,4 +18,13 @@ export class Progress {
   check() { if (!this.dirty) return; this.dirty = false; for (const m of this.ready()) if (!this.known.has(m.key)) { this.known.add(m.key); this.onDone(m); } }
   claim(key) { const m = this.ready().find((q) => q.key === key); if (!m) return 0; const d = this.save.d; if (key[0] === 'd') d.daily.claimed.push(m.id); else if (key[0] === 'm') d.missions[m.id] = (d.missions[m.id] || 0) + 1; else d.ach[m.id] = 1; d.coins += m.reward; let bonus = 0; if (key[0] === 'd' && d.daily.claimed.length === 3) { bonus = 250; d.coins += bonus; } this.save.write(); return m.reward + bonus; }
 }
+/** Tagesbelohnung: sieben Tage, danach von vorn. Wer einen Tag auslässt, beginnt wieder bei Tag 1. Tag 7 enthält zusätzlich ein Überraschungsstück. */
+export const GIFTS = [100, 150, 200, 300, 400, 550, 1000];
+const dayNo = (s) => (s ? Math.round(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5) : -9);
+export function gift(save, date = today()) { const g = save.d.gift, gone = dayNo(date) - dayNo(g.last), can = gone >= 1, day = !can ? g.day : gone === 1 ? (g.day % 7) + 1 : 1; return { can, day, days: GIFTS.map((coins, i) => ({ n: i + 1, coins, special: i === 6, state: i + 1 < day || (!can && i + 1 === day) ? 'got' : can && i + 1 === day ? 'now' : 'next' })) }; }
+export function claimGift(save, date = today(), rnd = Math.random) {
+  const g = gift(save, date); if (!g.can) return null; const d = save.d, out = { day: g.day, coins: GIFTS[g.day - 1], item: null };
+  if (g.day === 7) { const pool = Object.entries(CATALOG).flatMap(([cat, L]) => L.filter((i) => ['rare', 'epic'].includes(i.rar) && !save.owns(cat, i.id)).map((i) => ({ cat, id: i.id, n: i.n, rar: i.rar }))); if (pool.length) { out.item = pool[Math.floor(rnd() * pool.length)]; d.owned[out.item.cat].push(out.item.id); } else out.coins += 1000; }
+  d.coins += out.coins; d.gift = { last: date, day: g.day, total: d.gift.total + 1 }; save.write(); return out;
+}
 export { MAXED };

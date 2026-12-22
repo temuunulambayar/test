@@ -5,8 +5,8 @@ const fresh = () => ({
   v: 1, coins: 200, xp: 0, name: 'Du', intro: 0, tut: 0, early: 0, rares: {},
   owned: { species: ['clown'], skins: ['none'], hats: ['none'], fins: ['none'], trails: ['none'], auras: ['none'] },
   eq: { species: 'clown', skins: 'none', hats: 'none', fins: 'none', trails: 'none', auras: 'none' },
-  up: {}, stats: {}, daily: { date: '', ids: [], stats: {}, claimed: [] }, missions: {}, ach: {}, best: {}, chal: {}, seen: {}, mode: 'classic',
-  set: { music: 0.6, sfx: 0.8, quality: 'auto', shake: true, labels: true, lefty: false },
+  up: {}, stats: {}, daily: { date: '', ids: [], stats: {}, claimed: [] }, missions: {}, ach: {}, best: {}, chal: {}, seen: {}, mode: 'classic', gift: { last: '', day: 0, total: 0 },
+  set: { music: 0.6, sfx: 0.8, musOn: true, sfxOn: true, haptics: true, calm: false, quality: 'auto', shake: true, labels: true, lefty: false },
 });
 const merge = (a, b) => { for (const k in b) if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else if (b[k] !== undefined) a[k] = b[k]; return a; };
 
