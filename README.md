@@ -12,8 +12,8 @@ Benötigt einen Browser mit WebGL2. Der Fortschritt liegt im `localStorage` des 
 | | Desktop | Handy |
 |---|---|---|
 | Schwimmen | Maus oder WASD/Pfeile | irgendwo wischen (Joystick) |
-| Dash | Linksklick oder Leertaste | großer Knopf |
-| Speed Boost | Shift oder Rechtsklick halten | Blitz halten |
+| Dash | Linksklick oder Leertaste antippen | großen Knopf antippen |
+| Speed Boost | Linksklick, Leertaste oder Shift halten | großen Knopf halten |
 | Magnet, Schild, Unsichtbarkeit, Gift | 1–4 oder Q E R F | Knöpfe |
 | Pause | P oder Esc | Pause-Knopf |
 
@@ -32,6 +32,12 @@ Zahlen über den Fischen: Grün ist Beute, Rot frisst dich, Gelb ist ungefähr g
 | `src/main.js` | Verbindet alles |
 
 **Multiplayer später:** `World` kennt beliebig viele Spieler (`addPlayer`, `setInput(id, …)`, `step`) und meldet Änderungen über `events`. Sie läuft unverändert in Node, könnte also auf einem Server rechnen. Netzwerkcode gibt es noch nicht; die Rivalen in der Rangliste sind KI-Gegner.
+
+## Schwierigkeit
+
+Die ganze Kurve steht in `src/data/difficulty.js`, eine Zeile je Evolutionsstufe: Anteil und Größe der Räuber, wie viele gleichzeitig jagen dürfen, Sichtweite, Ausdauer, Schaden, Ruhepausen. `node tools/balance.mjs 24 6` lässt einen unbeholfenen Bot 24 Runden spielen und zeigt, wann er stirbt und wächst.
+
+Handys spielen bevorzugt im Querformat, Hochformat bleibt möglich.
 
 ## Entwickeln
 

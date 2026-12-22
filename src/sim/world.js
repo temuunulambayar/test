@@ -6,13 +6,15 @@ import { SPECIES, STAGES, stageOf, lengthOf, formAt } from '../data/species.js';
 import { ZONES, WORLD_H } from '../data/zones.js';
 import { ABILITIES, SKINS, HATS } from '../data/skins.js';
 import { MODES } from '../data/modes.js';
+import { difficultyAt } from '../data/difficulty.js';
 import { TICK, EAT_RATIO, eff, canEat, mouthPos, bodyDist } from './rules.js';
 import { think, PERSONA, boost as aiBoost } from './ai.js';
 import { spawnBoss, stepBoss, bossBodyHit } from './boss.js';
 import { stepSpawner, populate } from './spawner.js';
 
 export class World {
-  constructor({ mode = 'classic', challenge = null, seed = Date.now() } = {}) {
+  constructor({ mode = 'classic', challenge = null, seed = Date.now(), assist = 0 } = {}) {
+    this.assist = assist; // 0…3, siehe data/difficulty.js
     this.modeId = mode; this.cfg = { ...MODES[mode], ...(challenge || {}) }; this.challenge = challenge;
     this.nextId = 1; this.rng = makeRng(seed); this.t = 0; this.events = []; this.fish = []; this.items = []; this.hazards = []; this.boss = null;
     this.inputs = new Map(); this.players = []; this.over = false; this.difficulty = 1; this.wave = 0;
@@ -51,8 +53,15 @@ export class World {
     const x = this.ring ? this.ring.x : this.cfg.zone === undefined ? z.x0 + 2200 : this.W / 2;
     const f = this.make({ kind: 'player', name: p.name || 'Du', sp, startSp: p.species, S: this.cfg.start, x, y: this.ring ? this.ring.y : 1750, skin: p.skin, hat: p.hat, fin: p.fin, trail: p.trail, aura: p.aura, perk: SPECIES[p.species].perk?.[0], up: p.upgrades || {}, inv: 3.5, persona: 'player' });
     if (this.cfg.hp) f.hp = f.maxHp = this.cfg.hp;
-    f.maxS = f.S; f.chests = 0; f.bosses = 0; f.sharks = 0; f.rivals = 0; f.zonesSeen = new Set(); f.maxCombo = 0;
+    f.maxS = f.S; f.chests = 0; f.bosses = 0; f.sharks = 0; f.rivals = 0; f.zonesSeen = new Set(); f.maxCombo = 0; f.restT = 0; f.rush = 0; f.d = this.difficultyFor(f);
     this.players.push(f); populate(this, f); return f;
+  }
+  /** Aktuelle Zeile der Schwierigkeitskurve für diesen Spieler */
+  difficultyFor(p) {
+    const a = STAGES[p.stage].s, b = STAGES[p.stage + 1]?.s, d = difficultyAt(p.stage + (b ? clamp((p.S - a) / (b - a), 0, 0.999) : 0) + this.wave * 0.3, this.assist);
+    if (this.t < (this.cfg.gates || this.cfg.waves ? 30 : 8)) { d.hunters = 0; d.threat *= 0.3; } // Schonfrist zum Ankommen
+    if (this.calm) { d.hunters = 0; d.threat = 0; } // Tutorial
+    if (this.cfg.hunters !== undefined) d.hunters = this.cfg.hunters; return d;
   }
   revive(f) { // Wiederbelebung nach dem Tod
     f.dead = false; f.hp = f.maxHp; f.inv = 5; f.kx = f.ky = f.vx = f.vy = 0; f.stun = 0; f.energy = 1; this.over = false; f.act = {};
@@ -63,7 +72,8 @@ export class World {
 
   speedOf(f) {
     let v = 205 * (f.S / 5) ** 0.155 * f.sp.sp;
-    if (f.kind === 'npc') v *= (f.ai.state === 'flee' ? 0.7 : 0.8) * (this.cfg.waves ? 1 + this.wave * 0.012 : 1); else if (f.kind === 'rival') v *= 0.95;
+    if (f.kind === 'npc') v *= (f.ai.state === 'flee' ? (this.players[0]?.d.flee ?? 0.7) : f.ai.target?.kind === 'player' ? 0.8 * f.ai.target.d.speed : 0.8) * (this.cfg.waves ? 1 + this.wave * 0.012 : 1); else if (f.kind === 'rival') v *= 0.93 * (f.ai.target?.kind === 'player' ? Math.min(1, f.ai.target.d.speed) : 1);
+    if (f.rush > 0) v *= 1.28; // Adrenalin nach einem Treffer: echte Chance zu entkommen
     if (f.perk === 'speed') v *= f.sp.id === 'tuna' ? 1.1 : 1.06;
     if (f.frenzy > 0) v *= 1.15;
     if (f.slow > 0) v *= 0.55;
@@ -85,7 +95,7 @@ export class World {
   step(dt = TICK) {
     if (this.over) return;
     this.t += dt;
-    const F = this.fish;
+    const F = this.fish; for (const p of this.players) p.d = this.difficultyFor(p);
     for (const f of F) { f.px = f.x; f.py = f.y; f.pang = f.ang; }
     for (const f of F) {
       if (f.dead) continue;
@@ -112,11 +122,11 @@ export class World {
 
   timers(f, dt) {
     f.age += dt; f.hitT += dt;
-    for (const k of ['inv', 'biteCd', 'slow', 'weakT', 'stun', 'frenzy', 'dash']) if (f[k] > 0) f[k] -= dt;
+    for (const k of ['inv', 'biteCd', 'slow', 'weakT', 'stun', 'frenzy', 'dash', 'rush']) if (f[k] > 0) f[k] -= dt;
     for (const k in f.cd) if (f.cd[k] > 0) f.cd[k] -= dt;
     for (const k in f.act) if ((f.act[k] -= dt) <= 0) { delete f.act[k]; this.emit('abilityEnd', { f, id: k }); }
     if (f.comboT > 0 && (f.comboT -= dt) <= 0) f.combo = 0;
-    if (f.hitT > 4 && f.hp < f.maxHp && f.kind !== 'boss') f.hp = Math.min(f.maxHp, f.hp + dt * f.maxHp * 0.03 * (f.perk === 'regen' ? 1.5 : 1));
+    if (f.hitT > 4 && f.hp < f.maxHp && f.kind !== 'boss') f.hp = Math.min(f.maxHp, f.hp + dt * f.maxHp * (f.kind === 'player' ? 0.075 - 0.007 * f.stage : 0.03) * (f.perk === 'regen' ? 1.5 : 1));
     if (f.act.poison) { const R = this.poisonR(f), k = f.perk === 'poison' ? 2 : 1; for (const o of this.fish) if (o !== f && !o.dead && hypot(o.x - f.x, o.y - f.y) < R + o.L * 0.2) { if (o.weakT <= 0) this.emit('poisoned', { f: o }); o.weakT = 1.2; if (o.kind !== 'boss') o.slow = Math.max(o.slow, 0.4); this.hurt(o, 7 * k * dt, f, true); } }
     if (f.kind === 'player') f.score += dt * (1 + f.stage);
   }
@@ -159,27 +169,29 @@ export class World {
     for (const a of F) {
       if (a.dead || a.kind === 'boss' || a.stun > 0) continue;
       if (a.sp.id === 'jelly') { this.jellySting(a); continue; }
-      const [mx, my] = mouthPos(a), mr = a.L * 0.16 + (a.kind === 'player' ? 9 : 4); let open = 0;
+      const [mx, my] = mouthPos(a), me = a.kind === 'player', mr = me ? a.L * 0.2 + 13 : a.L * 0.16 + 4; let open = 0;
       for (const b of F) {
         if (b === a || b.dead) continue;
         const reach = a.L * 0.9 + b.L * 0.5; if (Math.abs(b.x - a.x) > reach || Math.abs(b.y - a.y) > reach) { if (b.kind !== 'boss') continue; }
         const d = b.kind === 'boss' ? bossBodyHit(b, mx, my) : bodyDist(b, mx, my);
         const r = eff(a) / eff(b), prey = canEat(a, b);
-        const wants = a.kind === 'player' ? (prey || r > 0.45 || b.kind === 'boss') : a.ai.target === b || (prey && !a.gentle);
+        const wants = me ? (prey || r > 0.75 || b.kind === 'boss') : a.ai.target === b || (prey && !a.gentle && (b.kind !== 'player' || (b.stage >= 3 && this.t > b.restT)));
         if (!wants) continue;
         const ahead = Math.cos(a.ang) * (b.x - a.x) + Math.sin(a.ang) * (b.y - a.y) > 0;
         if ((prey || b === a.ai.target || b.kind === 'boss') && ahead && d < a.L * 0.55 + 14) open = Math.max(open, 1 - Math.max(0, d) / (a.L * 0.55 + 14));
+        if (me && prey && ahead && b.kind === 'npc' && d < a.L * 0.42 + 34 && d > 0) { const q = hypot(mx - b.x, my - b.y) || 1, k = (1 - d / (a.L * 0.42 + 34)) * (900 + a.L * 5) * TICK; b.kx += ((mx - b.x) / q) * k * 5; b.ky += ((my - b.y) / q) * k * 5; } // Sog: Beute wird ins Maul gezogen
         if (d > mr) continue;
         if (b.inv > 0 || b.act.shield) { if (b.act.shield && a.biteCd <= 0) { a.biteCd = 0.6; const q = hypot(a.x - b.x, a.y - b.y) || 1; a.kx += ((a.x - b.x) / q) * 700; a.ky += ((a.y - b.y) / q) * 700; this.emit('block', { f: b, by: a }); } continue; }
-        const swallow = b.kind === 'npc' ? prey : b.kind === 'rival' ? r >= 1.4 : false;
+        const swallow = b.kind === 'npc' ? prey : b.kind === 'rival' ? r >= (me ? 1.25 : 1.4) : false;
         if (swallow) { this.eat(a, b); open = 1; continue; }
         if (a.biteCd > 0) continue;
         a.biteCd = b.kind === 'boss' ? 0.42 : 0.6; open = 1;
         let dmg = b.kind === 'boss' ? 17 * (a.S / 300) ** 0.35 * (b.stun > 0 ? 1.6 : 1) : 14 * clamp(r, 0.5, 2.3) ** 1.35;
         if (a.perk === 'bite') dmg *= 1 + (+(SPECIES[a.startSp]?.perk[1].match(/\d+/)?.[0]) || 20) / 100;
         if (a.dash > 0) dmg *= a.perk === 'pierce' ? 2.1 : 1.5; if (a.frenzy > 0) dmg *= 1.3;
-        if (b.kind === 'player') dmg *= 0.8 + 0.2 * this.difficulty;
+        if (me) dmg *= 1 + 0.07 * a.stage;
         this.hurt(b, dmg, a);
+        if (b.kind === 'player' && !b.dead) { a.ai.ban = this.t + 3 + b.d.rest * 0.4; a.ai.banId = b.id; a.ai.target = null; b.restT = this.t + 1.2 + b.d.rest * 0.35; b.rush = 1.5; b.energy = Math.min(1, b.energy + 0.35); } // Angreifer lässt nach einem Treffer ab
         const q = hypot(b.x - a.x, b.y - a.y) || 1, nx = (b.x - a.x) / q, ny = (b.y - a.y) / q;
         if (b.kind !== 'boss') { b.kx += nx * 420; b.ky += ny * 420; } a.kx -= nx * (b.kind === 'boss' ? 520 : 240); a.ky -= ny * (b.kind === 'boss' ? 520 : 240);
         if (b.dead) { b.eatenBy = a; }
@@ -192,8 +204,8 @@ export class World {
   hurt(f, dmg, by, dot = false) {
     if (f.dead || (!dot && f.inv > 0)) return;
     if (f.perk === 'armor') dmg *= f.startSp === 'whaleshark' ? 0.6 : 0.75;
-    if (this.cfg.hp && f.kind === 'player') dmg = 99;
-    f.hp -= dmg; if (!dot) { f.hitT = 0; if (f.kind === 'player') f.inv = 0.7; }
+    if (f.kind === 'player' && !dot) dmg = this.cfg.hp ? 99 : Math.min(dmg * (by?.kind === 'boss' ? 0.9 * by.ease : f.d.dmg), f.maxHp * 0.27); // nie aus voller Gesundheit mit wenigen Bissen
+    f.hp -= dmg; if (!dot) { f.hitT = 0; if (f.kind === 'player') f.inv = by?.kind === 'boss' ? 1.5 : 1.1; }
     if (!dot) this.emit('hit', { f, by, dmg });
     if (f.ai && by && !dot && f.kind !== 'boss') { f.ai.t = 0; f.ai.attacker = by; f.ai.attT = this.t; }
     if (f.hp <= 0) {
@@ -203,7 +215,8 @@ export class World {
   }
   gainFor(S, s) { return Math.min(s, S * 1.6) * 0.2 * S ** -0.3; }
   grow(f, g) {
-    if (f.kind === 'npc') { f.S = Math.min(f.S + g * 0.5, f.sp.range[1]); this.resize(f); return; }
+    if (f.kind === 'rival' && !this.ring) { const p = this.players[0]; if (p && f.S > p.S * p.d.rival[1]) g *= 0.1; }
+    if (f.kind === 'npc') { f.S = Math.max(f.S, Math.min(f.S + g * 0.5, f.sp.range[1])); this.resize(f); return; }
     f.S = Math.min(f.S + g * (this.cfg.growth || 1) * (f.perk === 'growth' ? 1.1 : 1), 2500); f.maxS = Math.max(f.maxS || 0, f.S); this.resize(f);
     const st = stageOf(f.S); if (st > f.stage) { f.stage = st; f.hp = f.maxHp; const old = f.sp; f.sp = SPECIES[formAt(f.startSp, st)]; this.resize(f); if (f.kind === 'player') f.inv = Math.max(f.inv, 1.6); this.emit('evolve', { f, stage: st, from: old.id, to: f.sp.id }); }
   }
@@ -216,7 +229,7 @@ export class World {
     const g = this.gainFor(a.S, b.S); a.score += b.S * 6 * mul + 5; a.hp = Math.min(a.maxHp, a.hp + 3 + 14 * clamp(b.S / a.S, 0, 1));
     if (player) { if (b.sp.shark) a.sharks++; if (b.kind === 'rival') a.rivals++; }
     this.emit('eat', { by: a, f: b, combo: a.combo, gain: g });
-    if (player || (a.kind === 'rival' && this.rng.chance(0.3))) this.dropCoins(b.x, b.y, Math.max(0, Math.round((b.S ** 0.5 * 0.75 + this.rng() * 1.2 - 0.6) * (b.kind === 'rival' ? 2.2 : 1))), a);
+    if (player || (a.kind === 'rival' && this.rng.chance(0.3))) this.dropCoins(b.x, b.y, b.rare ? b.rare.coins : Math.max(0, Math.round((b.S ** 0.5 * 0.75 + this.rng() * 1.2 - 0.6) * (b.kind === 'rival' ? 2.2 : 1))), a);
     b.dead = true; b.killer = a; this.grow(a, g); this.onDeath(b, a);
   }
   die(f, by) { if (f.dead) return; f.dead = true; f.killer = by; this.emit('die', { f, by }); this.onDeath(f, by); }
@@ -242,7 +255,7 @@ export class World {
     const I = this.items; const eaters = this.fish.filter((f) => (f.kind === 'player' || f.kind === 'rival') && !f.dead);
     for (let i = I.length - 1; i >= 0; i--) {
       const it = I[i]; it.px = it.x; it.py = it.y; it.age += dt; it.life -= dt;
-      if (it.k === 'chest') { if (it.open) { if (it.life <= 0) I.splice(i, 1); continue; } it.life = 9; for (const f of eaters) if (hypot(f.x - it.x, f.y - (it.y - 40)) < 80 + f.L * 0.35) { it.open = true; it.life = 6; this.dropCoins(it.x, it.y - 60, it.v, f, 520); if (f.kind === 'player') f.chests++; this.emit('chest', { f, it }); break; } continue; }
+      if (it.k === 'chest') { if (it.open) { if (it.life <= 0) I.splice(i, 1); continue; } it.life = 9; for (const f of eaters) if (hypot(f.x - it.x, f.y - (it.y - 40)) < 80 + f.L * 0.35) { it.open = true; it.life = 6; this.dropCoins(it.x, it.y - 60, it.v, f, it.small ? 380 : 520); if (f.kind === 'player') f.chests++; this.emit('chest', { f, it }); break; } continue; }
       const dr = Math.exp(-dt * 2.4); it.vx *= dr; it.vy *= dr;
       if (it.k === 'coin') it.vy += 9 * dt; it.x += it.vx * dt; it.y += it.vy * dt;
       const fl = this.floorAt(it.x) - 24; if (it.y > fl) { it.y = fl; it.vy = 0; }
@@ -295,7 +308,7 @@ export class World {
     if (c.hunt) { if (this.huntIdx >= c.hunt.length) return this.finish(true, 'hunt'); if (this.bossState.cool > 6) this.bossState.cool = this.huntIdx ? 6 : 3; this.theme = c.themes[this.huntIdx]; if (this.bossState.cool <= 0) spawnBoss(this, c.hunt[this.huntIdx], p, c.goal ? 0.85 : 0.62 + this.huntIdx * 0.05); }
     else if (c.bosses) { // Zonenboss erscheint, wenn der Spieler dem Gebiet gewachsen ist
       const z = this.zones[zi]; let id = z.boss; if (z.boss2 && (this.bossState.done[id] || 0) > (this.bossState.done[z.boss2] || 0)) id = z.boss2;
-      if (id && this.bossState.cool <= 0 && !this.bossState.done[id + '_wait'] && p.stage >= Math.max(3, z.stage + 1 - (z.stage > 4 ? 1 : 0)) && p.x > z.x0 + 1300 && p.x < z.x1 - 900) spawnBoss(this, id, p, 0.8 + 0.35 * (this.bossState.done[id] || 0));
+      if (id && this.bossState.cool <= 0 && !this.bossState.done[id + '_wait'] && p.stage >= Math.max(3, z.stage + 1 - (z.stage > 4 ? 1 : 0)) && p.S > 95 && this.t > 150 && p.x > z.x0 + 1300 && p.x < z.x1 - 900) spawnBoss(this, id, p, 0.8 + 0.35 * (this.bossState.done[id] || 0));
     }
   }
   chasers(p) { let n = 0; for (const f of this.fish) if (!f.dead && f.ai?.target === p) n++; return n; }

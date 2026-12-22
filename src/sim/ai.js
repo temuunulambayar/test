@@ -2,7 +2,7 @@
 // Jede Entscheidung bewertet Beute, Bedrohungen, Schwarm, Revier und Umgebung; danach wird aus 16 Richtungen
 // diejenige gewählt, die dem Ziel am nächsten kommt, ohne in Gefahr, Boden oder Ringgrenze zu führen.
 import { clamp, hypot, angDiff, TAU } from '../core/math.js';
-import { canEat, eff, EAT_RATIO } from './rules.js';
+import { canEat, eff, ratioFor } from './rules.js';
 
 // see: Sichtweite · fear: Fluchtneigung · hunger: Jagdtrieb · stamina: Verfolgungsdauer · fight: greift auch Ebenbürtige an
 export const PERSONA = {
@@ -50,12 +50,14 @@ export function think(w, f) {
       fear += k; near = Math.min(near, d); add(danger, ux, uy, k * 2.2, jelly ? 3 : 1); if (d < (o.L + f.L) * 0.9) add(danger, ux, uy, 3);
       continue;
     }
+    // Große halten zu jungen Spielern von sich aus Abstand
+    if (o.kind === 'player' && a.target !== o && o.d.avoid > 0.05 && f.S > o.S * 1.15 && d < 520 + f.L) add(danger, ux, uy, o.d.avoid * (1 - d / (560 + f.L)) * 2);
     // Beute bewerten
     if (P.hunger <= 0 || o.inv > 1 || (a.ban > w.t && a.banId === o.id) || !visible(f, o, d)) continue;
     const ratio = mine / eff(o), fight = P.fight * (1 - hurt) * (o.kind === 'npc' ? 0.35 : 1);
-    if (ratio < EAT_RATIO && !(ratio > 0.92 - fight * 0.12 && fight > 0.3)) continue;
+    if (ratio < ratioFor(f, o) && !(ratio > 0.92 - fight * 0.12 && fight > 0.3 && (o.kind !== 'player' || (o.stage >= 3 && ratio > 1)))) continue;
     if (o.sp.neutral) continue;
-    if (o.kind === 'player' && a.target !== o && w.chasers(o) >= (w.cfg.hunters ?? 2 + (w.difficulty > 1.4 ? 1 : 0) + (w.ring ? 1 : 0))) continue;
+    if (o.kind === 'player' && a.target !== o && (w.t < o.restT || d > V * o.d.see || w.chasers(o) >= o.d.hunters)) continue; // Jagd auf Spieler: begrenzt, mit Pausen, nie quer über die Karte
     let s = (w.gainFor(f.S, o.S) + 0.3) / (d + 90 + f.L * 0.4) * P.hunger;
     if (P.vulture) s *= 1 + (o.hp < o.maxHp * 0.6 ? 1.6 : 0) + (o.stun > 0 || o.slow > 0 ? 1.2 : 0) + (o.hitT < 2 ? 0.8 : 0);
     if (P.home && hypot(o.x - f.homeX, o.y - f.homeY) > P.home * 1.7 && o !== a.target) s *= 0.15; else if (P.home && !P.lurk) s *= 1.5;
@@ -77,11 +79,12 @@ export function think(w, f) {
     if (rival && near < 90 + f.L * 0.6) { if (!w.use(f, 'dash') && r.chance(0.08)) w.use(f, 'shield'); }
   } else if (best) {
     const [o, dx, dy, d] = best; if (a.target !== o) { a.target = o; a.hunt = w.t; } a.state = 'hunt';
-    if (w.t - a.hunt > P.stamina) { a.ban = w.t + 3.5; a.banId = o.id; a.target = null; } else {
+    const pl = o.kind === 'player' ? o.d : null;
+    if (w.t - a.hunt > P.stamina * (pl ? pl.stam : 1)) { a.ban = w.t + (pl ? pl.rest : 3.5); if (pl) o.restT = w.t + pl.rest * 0.6; a.banId = o.id; a.target = null; } else {
       const lead = clamp(d / (w.speedOf(f) + 60), 0, 0.8), tx = dx + (o.vx || 0) * lead, ty = dy + (o.vy || 0) * lead, q = hypot(tx, ty) || 1; // vorhalten
-      add(interest, tx / q, ty / q, 2.2, 2); a.thr = P.lurk && d > V * 0.5 ? 0.35 : 1; a.boost = d < 200 + f.L * 1.5 && f.energy > 0.35 && (P.hunger > 0.9 || o.kind === 'player');
-      if (P.lurk && d < f.L * 1.3 + 160 && Math.abs(angDiff(f.ang, Math.atan2(ty, tx))) < 0.4) w.use(f, 'dash');
-      if (rival && d < 140 + f.L * 0.7 && r.chance(0.25)) w.use(f, 'dash');
+      add(interest, tx / q, ty / q, 2.2, 2); a.thr = P.lurk && d > V * 0.5 ? 0.35 : 1; a.boost = d < 200 + f.L * 1.5 && f.energy > 0.35 && (pl ? o.stage >= 2 : P.hunger > 0.9);
+      if ((!pl || o.stage >= 2) && P.lurk && d < f.L * 1.3 + 160 && Math.abs(angDiff(f.ang, Math.atan2(ty, tx))) < 0.4) w.use(f, 'dash');
+      if (rival && (!pl || o.stage >= 2) && d < 140 + f.L * 0.7 && r.chance(0.25)) w.use(f, 'dash');
     }
   } else {
     a.state = 'wander'; a.target = null;

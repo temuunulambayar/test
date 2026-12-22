@@ -10,6 +10,8 @@ export function spawnBoss(w, id, p, power = 1) {
   b.L = def.len; b.maxHp = b.hp = def.hp * power * (0.55 + 0.45 * clamp(p.S / 300, 0.3, 1.6)); b.ang = side > 0 ? Math.PI : 0; b.sp = { ...b.sp, h: def.h, id: 'boss', upright: false, neutral: false, shark: 0 };
   b.state = 'intro'; b.st = 2.2; b.pi = 0; b.n = 0; b.alpha = 1; b.inv = 2.2; b.act = {}; b.touch = 0;
   if (id === 'serpent') b.spine = Array.from({ length: SEG }, (_, i) => [b.x - Math.cos(b.ang) * i * (def.len / SEG), b.y]);
+  // Die ersten Bosse der Klassik-Runde sind ein sanfter Einstieg: weniger Schaden, längere Vorwarnung und Pausen
+  b.ease = w.cfg.gates ? [0.5, 0.64, 0.78, 0.9, 1][Math.min(4, Object.values(w.bossState.done).reduce((q, v) => q + v, 0))] * (1 - 0.1 * w.assist) : 1; b.far = 0;
   w.boss = b; w.emit('boss', { f: b }); return b;
 }
 export function bossBodyHit(b, x, y) {
@@ -20,20 +22,24 @@ export function bossBodyHit(b, x, y) {
 const steer = (b, want, rate, dt) => { const d = angDiff(b.ang, want); b.turn = d; b.ang += clamp(d * 6, -rate, rate) * dt; };
 const go = (b, v, dt, k = 3.5) => { const a = 1 - Math.exp(-dt * k); b.vx += (Math.cos(b.ang) * v - b.vx) * a; b.vy += (Math.sin(b.ang) * v - b.vy) * a; };
 
+/** Wer nicht kämpfen will, darf wegschwimmen: der Boss zieht sich zurück und kommt später wieder. */
+function retreat(w, b) { b.dead = true; w.boss = null; w.hazards.length = 0; w.dark = w.cfg.dark || 0; w.bossState.cool = 75; w.emit('bossGone', { f: b }); }
+
 export function stepBoss(w, b, dt) {
   const p = w.players.filter((q) => !q.dead).sort((q, r) => hypot(q.x - b.x, q.y - b.y) - hypot(r.x - b.x, r.y - b.y))[0]; if (!p) return;
   const rage = b.hp < b.maxHp * 0.5; if (rage && !b.raged) { b.raged = true; w.emit('rage', { f: b }); }
   const sp = (330 + p.S ** 0.5 * 4) * b.def.sp * (rage ? 1.18 : 1) * (b.weakT > 0 ? 0.85 : 1), d = hypot(p.x - b.x, p.y - b.y), to = Math.atan2(p.y - b.y, p.x - b.x), dmg = (k) => k * (0.85 + 0.15 * w.difficulty);
+  if (w.cfg.gates && b.state !== 'rush' && b.state !== 'lunge') { b.far = d > 1500 + b.L * 0.5 ? b.far + dt : Math.max(0, b.far - dt * 2); if (b.far > 5) return retreat(w, b); }
   b.st -= dt; b.t2 = (b.t2 || 0) + dt; b.touch -= dt; b.mouth = 0;
   const next = (s, t) => { b.state = s; b.st = t; b.t2 = 0; b.n = 0; b.flag = 0; };
-  const rest = (t) => { next('rest', t); b.stun = t; w.emit('bossRest', { f: b }); };
+  const rest = (q) => { const t = q * (1.9 - 0.9 * b.ease); next('rest', t); b.stun = t; w.emit('bossRest', { f: b }); };
   switch (b.state) {
     case 'intro': steer(b, to, 1.2, dt); go(b, sp * 0.4, dt); if (b.st <= 0) next('stalk', 1.6); break;
     case 'stalk': { // Umkreisen und Position suchen
-      const off = b.L * 0.45 + 330, k = clamp((d - off) / off, -1, 1); steer(b, to + (1 - Math.abs(k)) * 1.25 * (b.id % 2 ? 1 : -1) + (k < 0 ? Math.PI * 0.55 : 0), 1.7, dt); go(b, sp * (d > off * 2 ? 1.5 : 0.85), dt);
+      const off = b.L * 0.45 + 330, k = clamp((d - off) / off, -1, 1); steer(b, to + (1 - Math.abs(k)) * 1.25 * (b.id % 2 ? 1 : -1) + (k < 0 ? Math.PI * 0.55 : 0), 1.7, dt); go(b, sp * (d > off * 2 ? (w.cfg.gates ? 1.05 : 1.5) : 0.85), dt);
       b.mouth = d < b.L * 0.6 ? 0.55 : 0.15; if (b.st <= 0) { const P = b.def.pat; next(P[b.pi++ % P.length], 9); } break; }
     case 'rest': go(b, sp * 0.12, dt); b.mouth = 0.35; if (b.st <= 0) next('stalk', rage ? 1.1 : 1.9); break;
-    case 'rush': case 'lunge': { const reps = b.state === 'lunge' ? 3 : rage ? 2 : 1, warn = b.state === 'lunge' ? 0.6 : 0.95;
+    case 'rush': case 'lunge': { const reps = b.state === 'lunge' ? 3 : rage ? 2 : 1, warn = (b.state === 'lunge' ? 0.6 : 0.95) * (1.4 - 0.4 * b.ease);
       if (!b.flag) { b.flag = 1; b.t2 = 0; b.line = { k: 'line', x: b.x, y: b.y, ang: to, len: 1700, w: b.L * 0.13, t: 0, warn, by: b }; w.hazards.push(b.line); w.emit('warn', { f: b }); }
       if (b.flag === 1) { if (b.t2 < warn * 0.65) { b.line.ang = to; } steer(b, b.line.ang, 6, dt); b.line.x = b.x; b.line.y = b.y; go(b, -90, dt); b.mouth = 0.4 + b.t2; if (b.t2 >= warn) { b.flag = 2; b.t2 = 0; b.ang = b.line.ang; w.emit('rush', { f: b }); } } else {
         b.mouth = 1; b.dash = 0.1; go(b, 1650 + (rage ? 200 : 0), dt, 12); if (b.t2 > (b.state === 'lunge' ? 0.62 : 0.95)) { b.vx *= 0.3; b.vy *= 0.3; if (++b.n >= reps) rest(rage ? 1.7 : 2.3); else { b.flag = 0; } } } break; }

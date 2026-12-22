@@ -51,6 +51,7 @@ void main(){
   else if(an==4){float f=max(0.,p.x-.12); q.y+=sin(ph*.8+p.x*7.+p.y*5.)*f*.16*(.4+A); q.y+=p.y*f*.5*sin(ph*.5)*A; float b=max(0.,-p.x-.1); q.y*=1.+.09*sin(ph)*smoothstep(0.,.3,b);}
   else if(an==5){float s=max(0.,p.y+.12); q.x+=sin(ph-p.y*9.+p.x*3.)*s*.13; float b=smoothstep(-.1,-.3,p.y); q.x*=1.+.10*sin(ph)*b; q.y-=.03*sin(ph)*b;}
   else if(an==6){q.x+=sin(ph*.5+p.y*4.)*.018*(1.+p.y*2.);}
+  if(an<2){float fn=smoothstep(.16,.42,abs(p.y))*(1.-smoothstep(.55,.8,p.x)); q.x+=sin(ph*1.35+p.y*9.-p.x*5.)*fn*.035*(.5+A); q.y+=cos(ph*1.1+p.x*11.)*fn*.012;} // Flossen wellen sich
   float fl=i0.w; float be=i2.z*fl; q.y+=be*t*t*.55; q.x+=abs(be)*t*t*.12;
   float c=cos(i0.z),s=sin(i0.z);
   vec2 l=vec2(q.x,q.y*fl)*i1.x; vec2 w;
@@ -140,9 +141,12 @@ void main(){
   N.y*=vRot.z; N.xy=vec2(N.x*vRot.x-N.y*vRot.y,N.x*vRot.y+N.y*vRot.x);
   vec3 col=shade(a,N,vW,gl,.9)+em;
   if(tooth>0.)col=mix(col,vec3(.95,.97,.94)*(uAmb*.6+uSun*.75+.12),tooth*.75);
-  int st=int(v5.w+.5);
+  int st=int(v5.w+.001);
   if(st==1){col=mix(col,vec3(.35,.95,.1)*(.3+dot(col,vec3(.4))),.5);} // vergiftet
   if(st==2){col=mix(col,vec3(1.,.75,.2),.25+.2*sin(uTime*12.));} // Fressrausch
+  if(st>2){ // Markierung: Rand glüht rot (Gefahr), grün (Beute) oder golden (selten)
+    float k=fract(v5.w),dim=1.-c.a; vec3 mc=st==3?vec3(1.,.13,.07):st==4?vec3(.18,1.,.35):vec3(1.,.75,.15); float ed=max(smoothstep(.45,.98,length(nn)),smoothstep(.02,.35,dim)*.8);
+    col=mix(col,mc*1.15,clamp(ed*k*1.3,0.,.95)); col+=mc*ed*k*.6*(st==3?.75+.25*sin(uTime*7.):1.);}
   col=mix(col,vec3(1.,.95,.9),v5.x*.85);
   col=mix(col,fogCol(vW),v5.z);
   al*=v4.a; o=vec4(col*al,al*(1.-emk*.0));
@@ -171,7 +175,7 @@ void main(){
   vec3 a=c.rgb/c.a; if(vE.y!=0.)a=max(hueShift(a,vE.y),0.); a*=vT.rgb;
   vec2 nn=n.xy*2.-1.; vec3 N=normalize(vec3(nn.x*vR.z,nn.y,sqrt(max(.05,1.-dot(nn,nn)))));N.xy=vec2(N.x*vR.x-N.y*vR.y,N.x*vR.y+N.y*vR.x);
   vec2 w=vW+uCam*(1.-uPar);
-  vec3 col=shade(a,N,w,.18,.5)+a*n.z*vE.z*(1.3+.35*sin(uTime*1.7+vE.x));
+  vec3 col=shade(a,N,w,.07,.42)+a*n.z*vE.z*(1.3+.35*sin(uTime*1.7+vE.x));
   col=mix(col,fogCol(w),vT.a);
   o=vec4(col,1.)*c.a*vE.w*(uBase>0.?smoothstep(2.,(34.+vn(vW*.08)*26.)*uBase,vB):1.); // Fuß läuft weich in den Sand aus
 }`;
@@ -264,6 +268,7 @@ void main(){
     float g=smoothstep(1.,0.,abs(vP.y))*smoothstep(-1.,1.,vP.x);o=vec4(c*g*a,0.);}
   else if(k==15){ // Tang/Blatt
     float w=.42*(1.-vP.x*vP.x);float g=smoothstep(w,w-.1,abs(vP.y));o=vec4(c*(.7+.5*smoothstep(.06,0.,abs(vP.y)))*g*a,g*a);}
+  else if(k==16){float g=smoothstep(1.,.1,r);o=vec4(0.,.008,.02,1.)*g*g*a;} // Bodenschatten
   else discard;
 }`;
 
@@ -283,15 +288,18 @@ void main(){vec3 s=texture(uT,vUv).rgb*4.;s+=texture(uT,vUv+uPx).rgb+texture(uT,
 export const UP_FS = HEAD + `in vec2 vUv; uniform sampler2D uT; uniform vec2 uPx; uniform float uK; out vec4 o;
 void main(){vec2 p=uPx;vec3 s=texture(uT,vUv+vec2(-p.x*2.,0)).rgb+texture(uT,vUv+vec2(p.x*2.,0)).rgb+texture(uT,vUv+vec2(0,p.y*2.)).rgb+texture(uT,vUv+vec2(0,-p.y*2.)).rgb;
  s+=(texture(uT,vUv+p).rgb+texture(uT,vUv-p).rgb+texture(uT,vUv+p*vec2(1,-1)).rgb+texture(uT,vUv+p*vec2(-1,1)).rgb)*2.;o=vec4(s/12.*uK,0.);}`;
-export const POST_FS = HEAD + NOISE + `in vec2 vUv; uniform sampler2D uT,uB; uniform float uTime,uBloom,uHurt,uInk,uDark; uniform vec3 uTintC; uniform vec2 uCenter; uniform float uAsp; out vec4 o;
+export const POST_FS = HEAD + NOISE + `in vec2 vUv; uniform sampler2D uT,uB; uniform float uTime,uBloom,uHurt,uInk,uDark; uniform vec3 uTintC,uRayC; uniform vec4 uRf; uniform vec2 uCenter; uniform float uAsp; out vec4 o;
 void main(){
   vec2 uv=vUv+vec2(sin(vUv.y*17.+uTime*1.3),cos(vUv.x*15.+uTime*1.1))*.0006*(1.+uHurt*5.);
   vec2 d=vUv-.5; vec3 c=texture(uT,uv).rgb;
   if(uHurt>.01){c.r=texture(uT,uv+d*.012*uHurt).r;c.b=texture(uT,uv-d*.012*uHurt).b;}
   c+=texture(uB,uv).rgb*uBloom;
+  if(uRf.x>.01){ // Lichtstrahlen auch vor der Spielebene: Volumen statt Kulisse
+    vec2 rp=vec2((vUv.x-.5)*uAsp-.12+uRf.y,1.85-vUv.y+uRf.z*.25); float an=rp.x/rp.y; float r=smoothstep(.46,.92,vn(vec2(an*7.+uTime*.06+3.,uTime*.09))*.65+vn(vec2(an*19.-uTime*.08,uTime*.13))*.35);
+    c+=uRayC*r*uRf.x*.3*smoothstep(-.05,1.05,vUv.y)*(1.-c*.45);}
   if(uDark>0.){vec2 q=(vUv-uCenter)*vec2(uAsp,1.);c*=mix(1.,smoothstep(.95,.16,length(q)),uDark*.9);}
   if(uInk>0.){vec2 q=(vUv-uCenter)*vec2(uAsp,1.);float n=fbm(vUv*vec2(uAsp,1.)*3.5+uTime*.12);c=mix(c,vec3(.015,.0,.035),clamp(uInk*smoothstep(.06,.34,length(q)+n*.3-.12),0.,.97));}
-  c=c*(1.+c*.12)/(1.+c*.28)*1.14; float l=dot(c,vec3(.3,.59,.11)); c=mix(vec3(l),c,1.14);
+  c=c*(1.+c*.12)/(1.+c*.28)*1.14; float l=dot(c,vec3(.3,.59,.11)); c=mix(vec3(l),c,1.17); c=mix(c,c*c*(3.-2.*c),.22*step(0.,1.-max(c.r,max(c.g,c.b)))); 
   float v=dot(d,d); c*=1.-v*.62; c=mix(c,vec3(.75,.02,.05),uHurt*smoothstep(.08,.5,v)*.75); c+=uTintC*smoothstep(.1,.5,v);
   o=vec4(c,1.);
 }`;

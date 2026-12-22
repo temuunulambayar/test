@@ -2,7 +2,7 @@
 import { CATALOG } from '../data/skins.js';
 const KEY = 'fishio.save';
 const fresh = () => ({
-  v: 1, coins: 200, xp: 0, name: 'Du', intro: 0,
+  v: 1, coins: 200, xp: 0, name: 'Du', intro: 0, tut: 0, early: 0, rares: {},
   owned: { species: ['clown'], skins: ['none'], hats: ['none'], fins: ['none'], trails: ['none'], auras: ['none'] },
   eq: { species: 'clown', skins: 'none', hats: 'none', fins: 'none', trails: 'none', auras: 'none' },
   up: {}, stats: {}, daily: { date: '', ids: [], stats: {}, claimed: [] }, missions: {}, ach: {}, best: {}, chal: {}, seen: {}, mode: 'classic',
