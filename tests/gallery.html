@@ -1,0 +1,28 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Fisch-Galerie (Entwicklung)</title>
+<style>body{margin:0;background:#0a4a78}canvas{display:block}</style><canvas id="c"></canvas>
+<script type="module">
+// Entwicklungsseite: zeigt alle Arten bzw. Skins nebeneinander.  ?skin=1..15  ?mouth=0..1  ?ids=clown,orca  ?skins=greatwhite
+import { createGL, program, Batch, grid, texArray, setLayer } from '../src/render/gl.js';
+import { FISH_VS, FISH_FS } from '../src/render/shaders.js';
+import { bakeFish } from '../src/render/fishart.js';
+import { FISH_LAYERS, ART } from '../src/render/fishspecs.js';
+import { ANIM, TEETH } from '../src/data/species.js';
+const q = new URLSearchParams(location.search), c = document.getElementById('c');
+const W = c.width = 1500, H = c.height = +(q.get('h') || 1100), gl = createGL(c);
+const all = q.get('ids')?.split(',') || FISH_LAYERS, sk = q.get('skins');
+const list = sk ? Array.from({ length: 16 }, (_, i) => [sk, i]) : all.map((i) => [i, +(q.get('skin') || 0)]);
+const ids = sk ? [sk] : all;
+const col = texArray(gl, 1024, 512, ids.length), nor = texArray(gl, 1024, 512, ids.length);
+const t0 = performance.now();
+ids.forEach((id, i) => { const b = bakeFish(id, 1024, 512); setLayer(gl, col, 1024, 512, i, b.col); setLayer(gl, nor, 1024, 512, i, b.nor); });
+for (const t of [col, nor]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); }
+console.log('bake ms', performance.now() - t0);
+const P = program(gl, FISH_VS, FISH_FS), B = new Batch(gl, ...grid(28, 4, -1, 1, -.5, .5), 6);
+const cols = +(q.get('cols') || 6), cw = W / cols, m = +(q.get('mouth') || 0), rows = Math.ceil(list.length / cols), ch = H / rows;
+list.forEach(([id, s], i) => { const a = ART[id], mo = a.mouth || [0, 0, 0]; B.push(cw * (i % cols + .5), ch * ((i / cols | 0) + .5), +(q.get('a') || 0), 1, cw * .49, ids.indexOf(id), s, ANIM[id.replace('b_', '')] || 0, i, +(q.get('amp') || .5), 0, m, ...mo, TEETH[id.replace('b_', '')] || 0, 1, 1, 1, 1, 0, 1, 0, 0); });
+gl.viewport(0, 0, W, H); gl.clearColor(.05, .33, .5, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(P.p);
+gl.uniform2f(P.u.uCam, W / 2, H / 2); gl.uniform2f(P.u.uView, 2 / W, -2 / H); gl.uniform1f(P.u.uTime, 3); gl.uniform3f(P.u.uSun, .95, .92, .8); gl.uniform3f(P.u.uAmb, .42, .52, .62); gl.uniform3f(P.u.uRim, .4, .8, .9);
+gl.uniform3f(P.u.uFogA, .1, .5, .7); gl.uniform3f(P.u.uFogB, 0, .2, .4); gl.uniform1f(P.u.uCaus, .5);
+gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, col); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, nor); gl.uniform1i(P.u.uNor, 1);
+B.flush(); document.title = 'ready';
+</script>

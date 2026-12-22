@@ -1,0 +1,287 @@
+// Szenen-Renderer: liest den Weltzustand (schreibt ihn nie) und zeichnet Wasser, Kulisse, Fische, Effekte.
+import { createGL, program, Batch, grid, texArray, setLayer, tex2d, fbo, freeFbo } from './gl.js';
+import * as SH from './shaders.js';
+import { bakeFish } from './fishart.js';
+import { FISH_LAYERS, ART } from './fishspecs.js';
+import { bakeDeco, DECO_NAMES, BIG_NAMES } from './decoart.js';
+import { Particles, P, emitTrail, drawAura } from './particles.js';
+import { SPECIES, ANIM, TEETH, lengthOf } from '../data/species.js';
+import { ZONES, WORLD_H, WORLD_W } from '../data/zones.js';
+import { makeRng, hex, lerp, damp, clamp, smooth, angDiff, hypot, TAU, spline } from '../core/math.js';
+import { viewOf } from '../sim/spawner.js';
+
+const PKEYS = ['top', 'mid', 'bot', 'ray', 'sun', 'amb', 'rim', 'g1', 'g2'], NKEYS = ['rays', 'surf', 'stars', 'sunK', 'ambK', 'rimK', 'caus'];
+const PAL = ZONES.map((z) => { const p = {}; for (const k of PKEYS) p[k] = hex(z[k]); for (const k of NKEYS) p[k] = z[k]; return p; });
+const mixPal = (a, b, t) => { const o = {}; for (const k of PKEYS) o[k] = a[k].map((v, i) => lerp(v, b[k][i], t)); for (const k of NKEYS) o[k] = lerp(a[k], b[k], t); return o; };
+const EMISSIVE = new Set(['shrooms', 'worms', 'vent', 'crystals', 'crystalBig', 'throne', 'crystalArch', 'temple', 'wreck', 'clam', 'chestOpen']);
+const SWAY = { kelp: 1.6, grass: 1.3, anemone: 0.5, fan: 0.35, leafy: 0.7, branching: 0.12, staghorn: 0.1, shrooms: 0.35, worms: 0.4, spire: 0.12, thick: 0.08, bush: 0.08 };
+const tick = () => new Promise((r) => setTimeout(r));
+
+// Ansatzpunkte für Hüte und Zierflossen aus der Körperkontur
+const ANCHOR = {};
+for (const id of FISH_LAYERS) {
+  const A = ART[id], prof = A.prof, at = (x) => { let b = 0, bd = 9; for (let i = 0; i <= 60; i++) { const p = spline(prof, i / 60), d = Math.abs(p[0] - x); if (d < bd) { bd = d; b = p[1]; } } return b; };
+  const e = (A.eye || A.eyes?.[0] || [0.4, 0]), hx = id === 'seahorse' ? 0.05 : id === 'jelly' ? 0 : id === 'ray' ? 0.42 : e[0] - 0.09;
+  ANCHOR[id] = { hx, hy: id === 'seahorse' ? -0.37 : id === 'jelly' ? -0.46 : id === 'ray' ? -0.12 : id === 'hammerhead' ? at(0.55) : at(hx) + 0.012, hs: id === 'seahorse' ? 0.17 : id === 'moray' || id === 'viper' || id === 'barracuda' ? 0.22 : 0.29, fx: 0.02, fy: id === 'ray' ? -0.2 : at(0.02) + 0.02 };
+}
+for (const id of ['moray', 'viper', 'barracuda', 'swordfish']) ANCHOR[id].fx = 0.1;
+
+// Nur niedrige Deko steht vor den Fischen – Gegner dürfen nie hinter Korallen verschwinden.
+const inFront = (i) => i.z >= 0.66 && i.h < 125 && !i.n.startsWith('rock');
+
+export class Scene {
+  constructor(canvas) { this.canvas = canvas; this.gl = createGL(canvas); this.cam = { x: 2600, y: 1900, h: 1000, sh: 0, vx: 0, vy: 0 }; this.time = 0; this.ps = new Particles(); this.vis = new Map(); this.ghosts = []; this.texts = []; this.fx = { hurt: 0, ink: 0, flash: 0 }; this.pal = PAL[0]; this.q = { scale: 1, bloom: true, bg: 0.5 }; this.thumbs = []; this.labels = true; this.shakeOn = true; }
+  get ok() { return !!this.gl; }
+
+  async init(onProgress, small) {
+    const gl = this.gl; const FW = small ? 512 : 1024, FH = FW / 2, DS = small ? 256 : 512, BS = small ? 512 : 1024;
+    this.pr = {}; for (const [k, v, f] of [['fish', SH.FISH_VS, SH.FISH_FS], ['deco', SH.DECO_VS, SH.DECO_FS], ['terr', SH.TERR_VS, SH.TERR_FS], ['bg', SH.FULL_VS, SH.BG_FS], ['part', SH.PART_VS, SH.PART_FS], ['text', SH.TEXT_VS, SH.TEXT_FS], ['copy', SH.FULL_VS, SH.COPY_FS], ['down', SH.FULL_VS, SH.DOWN_FS], ['up', SH.FULL_VS, SH.UP_FS], ['post', SH.FULL_VS, SH.POST_FS]]) { this.pr[k] = program(gl, v, f); onProgress(0.02 * Object.keys(this.pr).length, 'Wasser wird eingelassen'); await tick(); }
+    const jobs = FISH_LAYERS.length + DECO_NAMES.length + BIG_NAMES.length; let done = 0; const step = async (m) => { onProgress(0.2 + 0.8 * (++done / jobs), m); await tick(); };
+    this.fcol = texArray(gl, FW, FH, FISH_LAYERS.length); this.fnor = texArray(gl, FW, FH, FISH_LAYERS.length); this.layer = {};
+    for (const [i, id] of FISH_LAYERS.entries()) { const b = bakeFish(id, FW, FH); setLayer(gl, this.fcol, FW, FH, i, b.col); setLayer(gl, this.fnor, FW, FH, i, b.nor); this.layer[id] = i; await step('Fische schlüpfen'); }
+    this.dcol = texArray(gl, DS, DS, DECO_NAMES.length); this.dnor = texArray(gl, DS, DS, DECO_NAMES.length); this.deco = {};
+    for (const [i, id] of DECO_NAMES.entries()) { const b = bakeDeco(id, DS); setLayer(gl, this.dcol, DS, DS, i, b.col); setLayer(gl, this.dnor, DS, DS, i, b.nor); this.deco[id] = { i, uv: b.uv, big: 0, asp: (b.uv[2] - b.uv[0]) / (b.uv[3] - b.uv[1]) }; await step('Korallen wachsen'); }
+    this.bcol = texArray(gl, BS, BS, BIG_NAMES.length); this.bnor = texArray(gl, BS, BS, BIG_NAMES.length);
+    for (const [i, id] of BIG_NAMES.entries()) { const b = bakeDeco(id, BS); setLayer(gl, this.bcol, BS, BS, i, b.col); setLayer(gl, this.bnor, BS, BS, i, b.nor); this.deco[id] = { i, uv: b.uv, big: 1, asp: (b.uv[2] - b.uv[0]) / (b.uv[3] - b.uv[1]) }; await step('Wracks sinken'); }
+    for (const t of [this.fcol, this.fnor, this.dcol, this.dnor, this.bcol, this.bnor]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); }
+    this.bf = new Batch(gl, ...grid(26, 4, -1, 1, -0.5, 0.5), 6, 256); this.bs = new Batch(gl, ...grid(90, 4, -1, 1, -0.5, 0.5), 6, 4);
+    const dg = grid(1, 7, -0.5, 0.5, 0, 1), qd = grid(1, 1, -1, 1, -1, 1);
+    this.bd = new Batch(gl, ...dg, 5, 256); this.bb = new Batch(gl, ...dg, 5, 64); this.bp = new Batch(gl, ...qd, 3, 1024); this.bt = new Batch(gl, ...qd, 3, 512);
+    this.terr = { vao: gl.createVertexArray(), buf: gl.createBuffer(), d: new Float32Array(3 * 2 * 130) };
+    gl.bindVertexArray(this.terr.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.terr.buf); gl.bufferData(gl.ARRAY_BUFFER, this.terr.d.byteLength, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 12, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8); gl.bindVertexArray(null); this.empty = gl.createVertexArray();
+    this.initGlyphs(); this.setWorld(null); this.resize();
+  }
+  initGlyphs() {
+    const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); x.font = '58px "Lilita One", "Arial Black", sans-serif'; x.textBaseline = 'alphabetic'; x.lineJoin = 'round';
+    const chars = ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ÄÖÜäöüß.,!?+-−×%:’\'"()/&#_★♥'; this.gly = {}; let px = 6, py = 6;
+    for (const ch of chars) { const w = x.measureText(ch).width; if (px + w + 22 > 1018) { px = 6; py += 88; } x.strokeStyle = '#000'; x.lineWidth = 15; x.strokeText(ch, px + 9, py + 62); x.fillStyle = '#fff'; x.fillText(ch, px + 9, py + 62); this.gly[ch] = { u: px / 1024, v: py / 1024, w: (w + 18) / 1024, h: 84 / 1024, a: w }; px += w + 22; }
+    this.tGly = tex2d(this.gl, c);
+  }
+  /** Text in Weltkoordinaten; px = Bildschirmgröße */
+  text(s, x, y, px, col, al = 1) { const k = (px / 58) * this.upx; let w = 0; s = String(s); for (const c of s) w += (this.gly[c] || this.gly['?']).a; let cx = x - (w * k) / 2; for (const c of s) { const g = this.gly[c] || this.gly['?'], gw = (g.a + 18) * k, gh = 84 * k; if (c !== ' ') this.bt.push(cx + (g.a * k) / 2, y, gw / 2, gh / 2, g.u, g.v, g.u + g.w, g.v + g.h, col[0], col[1], col[2], al); cx += g.a * k; } }
+
+  resize() {
+    const gl = this.gl, c = this.canvas, dpr = Math.min(window.devicePixelRatio || 1, 2) * this.q.scale, W = Math.max(2, Math.round(c.clientWidth * dpr)), H = Math.max(2, Math.round(c.clientHeight * dpr));
+    if (this.f0 && W === this.W && H === this.H && this.fq === this.q.bloom) return; this.W = W; this.H = H; this.fq = this.q.bloom; c.width = W; c.height = H; this.css = c.clientHeight || 1;
+    [this.f0, this.fbg, ...(this.mip || [])].forEach((f) => freeFbo(gl, f)); this.f0 = fbo(gl, W, H, gl.hdr); this.fbg = fbo(gl, Math.max(2, W * this.q.bg | 0), Math.max(2, H * this.q.bg | 0), gl.hdr); this.mip = []; let w = W, h = H; for (let i = 0; i < 5; i++) { w = Math.max(2, w >> 1); h = Math.max(2, h >> 1); this.mip.push(fbo(gl, w, h, gl.hdr)); }
+  }
+
+  // ───────────── Kulisse erzeugen (deterministisch pro Welt)
+  setWorld(w) {
+    this.w = w; this.vis.clear(); this.ghosts.length = 0; this.texts.length = 0; this.ps.a.length = 0; this.fx = { hurt: 0, ink: 0, flash: 0 };
+    this.zones = w ? w.zones : ZONES; this.W0 = w ? w.W : WORLD_W; const themes = w && w.cfg.zone !== undefined;
+    this.floor = w ? (x) => w.floorAt(x) : (x) => 3350 + 80 * Math.sin(x * 0.0017) + 42 * Math.sin(x * 0.0043 + 1) + 20 * Math.sin(x * 0.011 + 2);
+    const r = makeRng(4711 + (w?.cfg.zone ?? 9)), items = [];
+    for (const z of this.zones) {
+      const names = Object.keys(z.deco); let x = z.x0 - (z.x0 === 0 ? 900 : 0); const end = z.x1 + (z.x1 === this.W0 ? 900 : 0);
+      while (x < end) { // Gruppen statt Gleichverteilung – wirkt natürlicher
+        const cl = r.int(2, 6), theme = [r.weighted(names, (n) => z.deco[n]), r.weighted(names, (n) => z.deco[n]), r.weighted(names, (n) => z.deco[n])];
+        for (let i = 0; i < cl; i++) { const n = r.pick(theme), giant = r.chance(0.13) ? r.range(1.8, 2.9) : 1, h = r.range(95, 235) * giant * (n === 'kelp' ? 2 : n === 'star' || n === 'pearls' || n === 'clam' || n === 'amphora' ? 0.55 : n.startsWith('rock') ? 1.3 : 1); items.push(this.item(r, n, x + r.range(-90, 120), h, r())); }
+        if (r.chance(0.12)) items.push({ ...this.item(r, 'crab', x, r.range(44, 74), 0.75), crab: r() * 9, sway: 0 });
+        x += (r.range(130, 330) * cl) / 4 / z.dens;
+      }
+      for (let bx = z.x0 + r.range(300, 900), prev = ''; bx < z.x1 - 200; bx += r.range(1300, 2300)) { const n = r.pick(z.big.length > 1 ? z.big.filter((q) => q !== prev) : z.big); prev = n; const it = this.item(r, n, bx, r.range(820, 1350) * (n === 'wreck' ? 1.25 : 1), 0.02); it.rot = n === 'wreck' ? r.range(-0.09, 0.09) : r.range(-0.03, 0.03); it.hue = 0; items.push(it); }
+    }
+    this.items = items.sort((a, b) => a.x - b.x);
+    // Parallax-Ebenen: Positionen in Ebenen-Koordinaten
+    this.lay = [[0.16, 0.8, 560, 0.72], [0.34, 0.5, 430, 0.5]].map(([par, fog, gap, hh], li) => { const a = []; for (let x = -1800; x < this.W0 * par + 1800; x += gap * r.range(0.35, 1.3)) { const z = this.zones[clamp(this.zi((x / par)), 0, this.zones.length - 1)], big = r.chance(li ? 0.42 : 0.75), n = big ? r.pick(z.far) : r.weighted(Object.keys(z.deco), (k) => z.deco[k]); const it = this.item(r, n, x, (big ? r.range(0.7, 1.35) : r.range(0.22, 0.42)) * hh * 1000, r()); it.rot = 0; a.push(it); } return { par, fog, a, seed: r() * 100 }; });
+    this.front = []; for (let x = -2000; x < this.W0 * 1.45 + 2000; x += r.range(420, 1000)) { const z = this.zones[clamp(this.zi(x / 1.45), 0, this.zones.length - 1)]; this.front.push(this.item(r, r.weighted(Object.keys(z.deco), (k) => (k === 'kelp' ? 6 : 1) * z.deco[k]), x, r.range(330, 620), 0)); }
+    this.vents = Array.from({ length: Math.round(this.W0 / 420) }, () => r() * this.W0);
+    this.schools = Array.from({ length: 6 }, (_, i) => ({ i, off: Array.from({ length: 14 }, () => [r.range(-1, 1), r.range(-1, 1), r()]), y: r.range(-0.36, 0.22), sp: r.range(26, 60) * (r.chance(0.5) ? 1 : -1), x: r() * 3000, s: r.range(15, 30), pick: r() }));
+    this.themed = themes; this.palReady = false;
+  }
+  zi(x) { for (let i = 0; i < this.zones.length; i++) if (x < this.zones[i].x1) return i; return this.zones.length - 1; }
+  item(r, n, x, h, z) { const d = this.deco[n]; return { n, d, x, h, w: h * d.asp, z, y: z * 95 + 24, flip: r.chance(0.5) ? 1 : -1, rot: r.range(-0.1, 0.1), sway: SWAY[n] || 0, ph: r() * 9, hue: ['rockA', 'rockB', 'rockC', 'vent', 'anchor', 'amphora', 'clam', 'chest'].includes(n) ? 0 : r.range(-0.55, 0.55), em: EMISSIVE.has(n) ? 1 : 0 }; }
+
+  palette(dt) {
+    let t; if (this.w && this.themed) t = PAL[this.w.theme]; else { const x = this.cam.x, i = this.zi(x), z = this.zones[i], idx = (k) => ZONES.findIndex((q) => q.id === this.zones[k].id); t = PAL[idx(i)]; if (i < this.zones.length - 1 && x > z.x1 - 900) t = mixPal(t, PAL[idx(i + 1)], 0.5 * smooth(z.x1 - 900, z.x1, x)); if (i > 0 && x < z.x0 + 900) t = mixPal(t, PAL[idx(i - 1)], 0.5 * (1 - smooth(z.x0, z.x0 + 900, x))); }
+    this.pal = this.palReady ? mixPal(this.pal, t, 1 - Math.exp(-dt * 2.5)) : t; this.palReady = true;
+  }
+
+  // ───────────── Ereignisse → Effekte
+  onEvent(e, me) {
+    const ps = this.ps, f = e.f, big = f ? f.L : 50, C = (h) => hex(h);
+    const near = (o) => o && Math.abs(o.x - this.cam.x) < this.cam.h * this.asp * 0.7 + 300 && Math.abs(o.y - this.cam.y) < this.cam.h * 0.7 + 300;
+    const shake = (v) => { if (this.shakeOn) this.cam.sh = Math.min(30, Math.max(this.cam.sh, v)); };
+    switch (e.t) {
+      case 'eat': { if (!near(f)) break; const v = this.vis.get(f.id); this.ghosts.push({ f, v: v || {}, by: e.by, t: 0, x: f.x, y: f.y });
+        const mx = e.by.x + Math.cos(e.by.ang) * e.by.L * 0.4, my = e.by.y + Math.sin(e.by.ang) * e.by.L * 0.4; ps.bubbles(mx, my, 6 + Math.min(10, big / 14), big * 0.3, [2 + big * 0.012, 4 + big * 0.035], big * 1.5 + 60);
+        const col = hex(ART[f.sp.id === 'boss' ? 'orca' : f.sp.id]?.cols?.[1] || '#ffffff'); for (let i = 0; i < 6; i++) ps.add({ k: 6, x: mx, y: my, vx: (Math.random() - 0.5) * big * 4, vy: (Math.random() - 0.5) * big * 4, s: big * (0.02 + Math.random() * 0.035) + 1.5, life: 0.8, c: col, p: Math.random(), vr: 5, up: -70 });
+        const vv = this.vis.get(e.by.id); if (vv) { vv.gulp = 1; }
+        if (e.by === me) { ps.ring(mx, my, big * 0.2 + 8, big * 3 + 120, [0.8, 1, 0.95], 0.35, 0.2); this.pop('+' + Math.max(0.1, e.gain).toFixed(1), f.x, f.y - big * 0.3, [0.55, 1, 0.6], 20); if (e.combo > 2) this.pop('×' + e.combo, mx, my - e.by.L * 0.35 - 20, e.combo > 9 ? [1, 0.55, 0.2] : [1, 0.9, 0.35], Math.min(40, 20 + e.combo * 1.3)); if (f.S > me.S * 0.8) shake(6); } break; }
+      case 'hit': if (!near(f)) break; { const v = this.vis.get(f.id); if (v) v.flash = 1; ps.burst(f.x, f.y, 9, [1, 0.85, 0.7], big * 2 + 260, big * 0.09 + 9); ps.bubbles(f.x, f.y, 8, big * 0.25, [3, 8], 130); if (e.dmg >= 1) this.pop('−' + Math.round(e.dmg), f.x, f.y - big * 0.32, f === me ? [1, 0.32, 0.28] : [1, 0.9, 0.5], f === me ? 26 : 20); if (f === me) { this.fx.hurt = 1; shake(14); } else if (e.by === me) shake(5); } break;
+      case 'pickup': if (!near(f)) break; if (e.it.k === 'coin') { ps.burst(e.it.x, e.it.y, 5, [1, 0.8, 0.25], 160, 13); if (f === me && e.it.v > 4) this.pop('+' + e.it.v, e.it.x, e.it.y - 20, [1, 0.85, 0.25], 19); } else ps.burst(e.it.x, e.it.y, 3, [0.5, 1, 0.8], 90, 9); break;
+      case 'chest': ps.burst(e.it.x, e.it.y - 50, 34, [1, 0.8, 0.3], 620, 26); ps.ring(e.it.x, e.it.y - 50, 20, 620, [1, 0.8, 0.3], 0.6); ps.bubbles(e.it.x, e.it.y - 50, 22, 40, [4, 13], 220); break;
+      case 'evolve': if (!near(f)) break; ps.ring(f.x, f.y, big * 0.3, big * 3, [0.22, 0.5, 0.48], 0.7, 0.07); ps.ring(f.x, f.y, big * 0.1, big * 2, [0.5, 0.42, 0.2], 0.9, 0.09); ps.burst(f.x, f.y, f === me ? 46 : 12, [0.6, 1, 0.95], big * 5 + 300, big * 0.12 + 12); ps.bubbles(f.x, f.y, 30, big * 0.5, [4, 14], 260); { const v = this.vis.get(f.id); if (v) v.evo = 1; } if (f === me) { this.fx.flash = 0.45; shake(10); } break;
+      case 'ability': { if (!near(f)) break; const c = C({ dash: '#7fe8ff', magnet: '#ffcf3a', shield: '#5ab8ff', invis: '#c8a8ff', poison: '#8aff3a' }[e.id]); ps.ring(f.x, f.y, big * 0.2, big * 2.6 + 200, c, 0.5); if (e.id === 'dash') { for (let i = 0; i < 9; i++) ps.add({ k: 14, x: f.x - Math.cos(f.ang) * big * 0.4 + (Math.random() - 0.5) * big * 0.35, y: f.y - Math.sin(f.ang) * big * 0.4 + (Math.random() - 0.5) * big * 0.35, vx: Math.cos(f.ang) * 380, vy: Math.sin(f.ang) * 380, s: big * 0.55 + 30, asp: 0.05, rot: f.ang, life: 0.42, c, back: true }); ps.bubbles(f.x, f.y, 14, big * 0.25, [3, 10], 160); if (f === me) shake(5); } if (e.id === 'invis') ps.burst(f.x, f.y, 20, c, big * 2 + 150, big * 0.1 + 9); break; }
+      case 'block': if (near(f)) { ps.ring(f.x, f.y, big * 0.5, 500, [0.4, 0.75, 1], 0.35, 0.3); ps.burst(f.x, f.y, 14, [0.5, 0.8, 1], 520, 16); if (f === me) this.pop('BLOCK', f.x, f.y - big * 0.4, [0.5, 0.85, 1], 24); } break;
+      case 'zap': if (near(f)) { for (let i = 0; i < 12; i++) ps.add({ k: 2, x: f.x + (Math.random() - 0.5) * big, y: f.y + (Math.random() - 0.5) * big * 0.6, s: 22 + big * 0.1, life: 0.25 + Math.random() * 0.3, c: [0.5, 1, 0.95], rot: Math.random() * 3 }); } break;
+      case 'frenzy': if (near(f)) { ps.ring(f.x, f.y, big * 0.3, big * 4, [1, 0.6, 0.15], 0.7, 0.3); if (f === me) this.pop('FRESSRAUSCH!', f.x, f.y - big * 0.5 - 30, [1, 0.62, 0.15], 40, 1.6); } break;
+      case 'die': case 'playerDead': if (!near(f)) break; ps.bubbles(f.x, f.y, 30, big * 0.4, [4, 16], 200); if (f === me) { shake(22); this.fx.hurt = 1; } break;
+      case 'burst': { const h = e.h; if (h.tent) { ps.ring(h.x, h.y, h.r * 0.3, h.r * 2.6, [0.85, 0.4, 1], 0.45, 0.35); for (let i = 0; i < 10; i++) ps.add({ k: 4, x: h.x + (Math.random() - 0.5) * h.r, y: h.y + (Math.random() - 0.5) * h.r, s: h.r * 0.3, g: h.r * 0.5, life: 0.8, c: [0.25, 0.06, 0.4], al: 0.8, p: Math.random() }); } const c = C(h.col || '#7fe8ff'); ps.ring(h.x, h.y, h.r * 0.2, h.r * 2.6, c, 0.42, 0.3); ps.burst(h.x, h.y, 16, c, h.r * 4, h.r * 0.13 + 6); ps.bubbles(h.x, h.y, 18, h.r * 0.6, [4, 14], h.r * 2); ps.add({ k: 0, x: h.x, y: h.y, s: h.r * 1.5, life: 0.35, c, al: 0.9 }); shake(8); break; }
+      case 'boss': shake(16); break; case 'roar': ps.ring(f.x, f.y, 100, 2600, [1, 0.5, 0.25], 0.9, 0.2); ps.ring(f.x, f.y, 60, 2000, [1, 0.8, 0.5], 0.9, 0.2); shake(26); break;
+      case 'rush': shake(12); ps.ring(f.x, f.y, big * 0.2, 1400, [1, 0.75, 0.6], 0.4); break; case 'sonar': shake(6); break; case 'rage': shake(18); ps.burst(f.x, f.y, 40, [1, 0.35, 0.2], 1100, 50); break;
+      case 'bossDead': shake(30); this.fx.flash = 1; for (let i = 0; i < 6; i++) ps.ring(f.x + (Math.random() - 0.5) * big * 0.6, f.y + (Math.random() - 0.5) * big * 0.2, 40, 1100 + i * 260, i % 2 ? [1, 0.85, 0.4] : C(f.def.col), 0.8 + i * 0.12, 0.16); ps.burst(f.x, f.y, 90, C(f.def.col), 1500, 60, { life: 1.6 }); ps.bubbles(f.x, f.y, 70, big * 0.35, [6, 24], 500); break;
+      case 'revive': ps.ring(f.x, f.y, 20, big * 5, [0.6, 1, 0.8], 0.9); ps.burst(f.x, f.y, 40, [0.7, 1, 0.8], 700, 24); ps.bubbles(f.x, f.y, 40, big * 0.6, [4, 14], 260); break;
+      case 'gate': case 'ringHurt': if (f === me) shake(4); break;
+    }
+  }
+  pop(s, x, y, c, px, life = 0.95) { if (this.texts.length > 26) this.texts.shift(); this.texts.push({ s, x, y, c, px, t: 0, life }); }
+
+  // ───────────── Frame
+  light(x, y, r, c, k = 1) { if (this.nl >= 14) return; this.lp.set([x, y, r, k], this.nl * 4); this.lc.set(c, this.nl * 3); this.nl++; }
+  use(name) {
+    const gl = this.gl, { p, u } = this.pr[name]; gl.useProgram(p); const V = this.view;
+    if (u.uCam) gl.uniform2f(u.uCam, V.x, V.y); if (u.uView) gl.uniform2f(u.uView, 2 / V.w, -2 / V.h); if (u.uTime) gl.uniform1f(u.uTime, this.time);
+    if (u.uSun) { const L = this.L || this.pal, k3 = (c, k) => c.map((v) => v * k); gl.uniform3fv(u.uSun, k3(L.sun, L.sunK)); gl.uniform3fv(u.uAmb, k3(L.amb, L.ambK)); gl.uniform3fv(u.uRim, k3(L.rim, L.rimK)); gl.uniform3fv(u.uFogA, this.fogA); gl.uniform3fv(u.uFogB, this.fogB); gl.uniform1f(u.uCaus, L.caus); gl.uniform1i(u.uLn, this.nl); if (this.nl) { gl.uniform4fv(u.uL, this.lp.subarray(0, this.nl * 4)); gl.uniform3fv(u.uLc, this.lc.subarray(0, this.nl * 3)); } }
+    if (u.uPar) gl.uniform1f(u.uPar, 1); return u;
+  }
+  bind2(a, b, u) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, b); gl.uniform1i(u.uCol, 0); gl.uniform1i(u.uNor, 1); }
+  drawDeco(blur = 0, base = 0) { const gl = this.gl, u = this.use('deco'); gl.uniform1f(u.uBlur, blur); gl.uniform1f(u.uBase, base); if (this.bb.count) { this.bind2(this.bcol, this.bnor, u); this.bb.flush(); } if (this.bd.count) { this.bind2(this.dcol, this.dnor, u); this.bd.flush(); } }
+  putDeco(it, x, y, s, fog, tint = 1, al = 1, hueOff = 0) { const b = it.d.big ? this.bb : this.bd, uv = it.d.uv; b.push(x, y, it.w * s, it.h * s, it.rot, it.flip, it.d.i, it.sway, uv[0], uv[1], uv[2], uv[3], tint, tint, tint, fog, it.ph, it.hue + hueOff, it.em, al); }
+  drawFish(spine) { const gl = this.gl, u = this.use('fish'); this.bind2(this.fcol, this.fnor, u); gl.uniform1i(u.uSpineN, 0); this.bf.flush(); if (spine) { gl.uniform2fv(u.uSpine, spine); gl.uniform1i(u.uSpineN, spine.length / 2); this.bs.flush(); } }
+  terrain(fn, x0, x1, fogK) { const gl = this.gl, T = this.terr, n = 128, d = T.d; for (let i = 0; i <= n; i++) { const x = x0 + ((x1 - x0) * i) / n, y = fn(x); d.set([x, y, 0, x, y + 1900, 1900], i * 6); } const u = this.use('terr'); gl.uniform1f(u.uFogK, fogK); gl.uniform3fv(u.uG1, this.pal.g1); gl.uniform3fv(u.uG2, this.pal.g2); gl.bindVertexArray(T.vao); gl.bindBuffer(gl.ARRAY_BUFFER, T.buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, (n + 1) * 6); gl.drawArrays(gl.TRIANGLE_STRIP, 0, (n + 1) * 2); }
+  full(name, target, set) { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.f : null); gl.viewport(0, 0, target ? target.w : this.W, target ? target.h : this.H); const u = this.use(name); set(u); gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+  /** Eine Fisch-Instanz in den Batch schreiben */
+  putFish(o) { const A = ART[o.layer] || {}, m = A.mouth || [0, 0, 0], b = o.batch || this.bf; b.push(o.x, o.y, o.ang, o.flip, o.L / 1.72, this.layer[o.layer], o.skin || 0, ANIM[o.anim] || 0, o.phase, o.amp, o.bend || 0, o.mouth || 0, m[0], m[1], m[2], TEETH[o.anim] || 0, ...(o.tint || [1, 1, 1]), o.alpha ?? 1, o.flash || 0, o.glow ?? 1, o.fog || 0, o.status || 0); }
+  /** Hut & Zierflosse passend zur Pose */
+  putWear(o) {
+    const an = ANCHOR[o.layer]; if (!an) return; const s = o.L / 1.72, anim = ANIM[o.anim] || 0, c = Math.cos(o.ang), sn = Math.sin(o.ang), up = o.flip < 0 ? Math.PI : 0;
+    const put = (id, lx, ly, h, sway, wob) => { const d = this.deco[id]; if (!d) return; const t = clamp((0.72 - lx) / 1.7, 0, 1); let y = ly; if (anim === 0) y += Math.sin(o.phase - t * 3.1) * o.amp * (0.012 + t * t * 0.9) * 0.17; y += (o.bend || 0) * o.flip * t * t * 0.55; const px = lx * s, py = y * o.flip * s; this.bd.push(o.x + px * c - py * sn, o.y + px * sn + py * c, h * d.asp * s, h * s * Math.abs(o.flip), o.ang + up + wob * o.flip, up ? -1 : 1, d.i, sway, ...d.uv, 1, 1, 1, 0, o.phase * 0.1, 0, 1, o.alpha ?? 1); };
+    if (o.fin && o.fin !== 'none') put('fin_' + o.fin, an.fx, an.fy, 0.34, o.fin === 'flame' ? 2.4 : 0.5, -0.12); if (o.hat && o.hat !== 'none') { const halo = o.hat === 'halo'; put('hat_' + o.hat, an.hx, an.hy - (halo ? 0.02 : 0), an.hs * (halo ? 1.1 : 1), 0, halo ? 0 : -0.1); }
+  }
+
+  frame(dt, me, alpha, hero) {
+    const gl = this.gl, w = this.w, cam = this.cam, ps = this.ps; this.time += dt; this.asp = this.W / this.H; const T = this.time;
+    if (this.thumbs.length) this.runThumbs();
+    // Kamera
+    if (me) {
+      const x = lerp(me.px, me.x, alpha), y = lerp(me.py, me.y, alpha); let th = viewOf(me.S, me.L) * (w.boss ? 1.22 : 1) * (this.asp < 1 ? 1.32 : this.asp < 1.4 ? 1.12 : innerHeight < 520 ? 0.82 : 1); if (me.boosting) th *= 1.05;
+      if (this.snap) { cam.x = x; cam.y = y; cam.h = th * 0.55; this.snap = false; } cam.h = damp(cam.h, th, 1.6, dt); cam.lx = damp(cam.lx || 0, me.vx * 0.22, 2, dt); cam.ly = damp(cam.ly || 0, me.vy * 0.16, 2, dt); cam.x = damp(cam.x, x + cam.lx, 7, dt); cam.y = damp(cam.y, y + cam.ly, 7, dt);
+      const hw = (cam.h * this.asp) / 2; cam.x = clamp(cam.x, Math.min(hw - 500, this.W0 / 2), Math.max(this.W0 - hw + 500, this.W0 / 2)); cam.y = clamp(cam.y, cam.h / 2 - 30, WORLD_H + 260 - cam.h / 2);
+    } else if (!w) { cam.x = 2600 + Math.sin(T * 0.028) * 1500; cam.h = this.asp < 1 ? 1250 : 1000; cam.y = damp(cam.y, this.floor(cam.x) - (this.asp < 1 ? 420 : 330), 3, dt); }
+    cam.sh = Math.max(0, cam.sh - dt * (cam.sh * 3 + 6)); const sh = cam.sh * (cam.h / 1000);
+    const V = (this.view = { x: cam.x + Math.sin(T * 47) * sh, y: cam.y + Math.cos(T * 53) * sh, h: cam.h, w: cam.h * this.asp }); this.upx = V.h / (this.css || 700); const X0 = V.x - V.w / 2, X1 = V.x + V.w / 2, Y0 = V.y - V.h / 2, Y1 = V.y + V.h / 2;
+    this.palette(dt); const pal = this.pal, dk = w ? w.dark : 0; this.L = dk > 0 ? { ...pal, sunK: pal.sunK * (1 - dk * 0.75), ambK: pal.ambK * (1 - dk * 0.6), caus: pal.caus * (1 - dk) } : pal;
+    const dep = clamp(V.y / WORLD_H, 0, 1), fk = 1 - dk * 0.8; this.fogA = pal.mid.map((v, i) => lerp(lerp(v, pal.top[i], 0.35), v, dep) * fk); this.fogB = pal.bot.map((v, i) => lerp(pal.mid[i], v, 0.45 + dep * 0.4) * fk);
+    // Lichter
+    this.nl = 0; this.lp ||= new Float32Array(56); this.lc ||= new Float32Array(42);
+    if (me && !me.dead) { const lk = me.perk === 'light' ? 1.7 : 1, dark = 1 - this.L.sunK; this.light(me.x, me.y, 320 * lk + me.L * 2.4, me.frenzy > 0 ? [1, 0.6, 0.25] : [0.65, 0.85, 1], (0.15 + dark * 0.75) * lk); if (me.act.shield) this.light(me.x, me.y, me.L * 2, [0.3, 0.6, 1], 1); if (me.act.poison) this.light(me.x, me.y, me.L * 3, [0.4, 1, 0.1], 1); }
+    if (w) { if (w.boss) this.light(w.boss.x, w.boss.y, w.boss.L * 1.1, hex(w.boss.def.col), 0.75 * w.boss.alpha); for (const h of w.hazards) if (h.k === 'bolt' || h.k === 'mine') this.light(h.x, h.y, h.r * 5, hex(h.col), 0.9); for (const f of w.fish) if ((f.sp.id === 'jelly' || f.sp.id === 'angler' || f.sp.id === 'lantern') && f.x > X0 - 300 && f.x < X1 + 300 && f.y > Y0 - 300 && f.y < Y1 + 300) this.light(f.x, f.y, f.L * 2.6 + 120, f.sp.id === 'angler' ? [0.5, 1, 0.85] : [0.25, 0.95, 0.9], 0.75); for (const it of w.items) if (it.open) this.light(it.x, it.y - 60, 420, [1, 0.75, 0.25], 1.2); }
+
+    // 1) Wasser
+    this.full('bg', this.fbg, (u) => { gl.uniform2f(u.uSize, V.w, V.h); gl.uniform1f(u.uRay, pal.rays * fk); gl.uniform1f(u.uSurf, pal.surf); gl.uniform1f(u.uStars, pal.stars); gl.uniform3fv(u.uTop, pal.top.map((v) => v * fk)); gl.uniform3fv(u.uMid, pal.mid.map((v) => v * fk)); gl.uniform3fv(u.uBot, pal.bot.map((v) => v * fk)); gl.uniform3fv(u.uRayC, pal.ray); gl.uniform1f(u.uH, WORLD_H); });
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.fbg.t); this.full('copy', this.f0, (u) => gl.uniform1i(u.uT, 0));
+
+    // 2) Ferne Kulissen
+    const fd = clamp((this.floor(cam.x) - V.y - V.h * 0.5) / 2600, 0, 1), us = V.h / 1000;
+    this.lay.forEach((l, li) => { const base = V.y + V.h * (0.4 + li * 0.05) + fd * V.h * (0.16 + li * 0.3), ox = V.x * l.par, gy = (x) => base + (Math.sin(x * 0.0031 + l.seed) * 46 + Math.sin(x * 0.0083 + l.seed * 2) * 22) * us, sx = (x) => V.x + (x - ox) * us, lx = (x) => (x - V.x) / us + ox; for (const it of l.a) { const x = sx(it.x); if (x < X0 - it.w * us || x > X1 + it.w * us) continue; this.putDeco(it, x, gy(it.x) + 30 * us, us, l.fog); } this.drawDeco(li ? 0 : 0.6, 4); if (base < Y1 + 80 * us) this.terrain((x) => gy(lx(x)), X0 - 20, X1 + 20, l.fog); if (li === 1) this.bgSchools(dt, V, us); });
+
+    // 3) Meeresboden + Deko dahinter
+    const vis = this.items.filter((it) => it.x > X0 - it.w && it.x < X1 + it.w), showFloor = Y1 > this.floor(V.x) - 1700;
+    if (showFloor) { for (const it of vis) if (it.d.big) this.putDeco(it, it.x, this.floor(it.x) + 40, 1, 0.22); this.drawDeco(0, 1); this.terrain(this.floor, X0 - 20, X1 + 20, 0); const back = vis.filter((i) => !i.d.big && !inFront(i)).sort((a, b) => a.z - b.z); for (const it of back) this.putFloor(it, T); if (w) for (const it of w.items) if (it.k === 'chest') { const d = this.deco[it.open ? 'chestOpen' : 'chest'], h = 105 * (it.open ? 1.12 : 1) * (1 + (it.open ? 0 : 0.025 * Math.sin(T * 3))); this.bd.push(it.x, it.y + 16, h * d.asp, h, 0, 1, d.i, 0, ...d.uv, 1, 1, 1, 0, 0, 0, 1, it.open ? Math.min(1, it.life / 1.5) : 1); } this.drawDeco(0, 1); }
+
+    // 4) Effekte hinter Fischen, Fische, Aufsätze
+    if (w) { this.worldBack(w, me, T); } this.ambient(dt, V, X0, X1, Y0, Y1); ps.update(dt); ps.draw(this.bp, true); this.flushParts();
+    let spine = null; const labels = [];
+    if (w) spine = this.worldFish(w, me, dt, alpha, X0, X1, Y0, Y1, labels); if (hero) this.hero(hero, dt, V);
+    this.flushParts(); this.drawFish(spine); this.wear.forEach((o) => this.putWear(o)); this.drawDeco();
+    // 5) Deko davor, Effekte davor
+    if (showFloor) { for (const it of vis.filter((i) => !i.d.big && inFront(i)).sort((a, b) => a.z - b.z)) this.putFloor(it, T); this.drawDeco(0, 1); }
+    if (w) this.worldFront(w, me, T, V); this.motes(V, T); ps.draw(this.bp, false); this.flushParts();
+    { const ox = V.x * 1.45, fy = V.y + (this.floor(V.x) - V.y) * 1.22 + 250 * us; if (fy - 640 * us < Y1) { for (const it of this.front) { const x = V.x + (it.x - ox); if (x > X0 - 500 && x < X1 + 500) this.putDeco(it, x, fy, Math.min(1.5, us), 0.35, 0.16, w ? 0.7 : 0.96); } this.drawDeco(2.2); } }
+
+    // 6) Nachbearbeitung
+    if (this.q.bloom) { let src = this.f0; for (let i = 0; i < 5; i++) { const m = this.mip[i]; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.t); gl.disable(gl.BLEND); this.full('down', m, (u) => { gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPx, 1 / src.w, 1 / src.h); gl.uniform1f(u.uTh, i ? 0 : 0.92); }); src = m; } gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); for (let i = 4; i > 0; i--) { gl.bindTexture(gl.TEXTURE_2D, this.mip[i].t); this.full('up', this.mip[i - 1], (u) => { gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPx, 0.5 / this.mip[i].w, 0.5 / this.mip[i].h); gl.uniform1f(u.uK, 0.85); }); } gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+    const fx = this.fx; fx.hurt = Math.max(0, fx.hurt - dt * 2); fx.flash = Math.max(0, fx.flash - dt * 1.8); fx.ink = damp(fx.ink, w && w.inkT > 0 ? 1 : 0, 2.5, dt); if (w && w.inkT > 0) w.inkT -= dt; const low = me && !me.dead && me.hp < me.maxHp * 0.3 && me.maxHp > 1 ? 0.35 + 0.2 * Math.sin(T * 7) : 0;
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.mip[0].t); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.f0.t); gl.disable(gl.BLEND);
+    this.full('post', null, (u) => { gl.uniform1i(u.uT, 0); gl.uniform1i(u.uB, 1); gl.uniform1f(u.uBloom, this.q.bloom ? 0.34 : 0); gl.uniform1f(u.uHurt, Math.max(fx.hurt, low)); gl.uniform1f(u.uInk, fx.ink < 0.01 ? 0 : fx.ink); gl.uniform1f(u.uDark, dk); const fl = fx.flash * 0.6; gl.uniform3f(u.uTintC, fl * 0.5 + (me?.frenzy > 0 ? 0.35 : 0), fl + (me?.frenzy > 0 ? 0.12 : 0), fl); gl.uniform2f(u.uCenter, me ? (me.x - V.x) / V.w + 0.5 : 0.5, me ? 0.5 - (me.y - V.y) / V.h : 0.5); gl.uniform1f(u.uAsp, this.asp); }); gl.enable(gl.BLEND);
+    // 7) Beschriftung (über allem, ohne Bloom)
+    for (const l of labels) this.text(...l); for (let i = this.texts.length - 1; i >= 0; i--) { const t = this.texts[i]; t.t += dt; if (t.t > t.life) { this.texts.splice(i, 1); continue; } const k = t.t / t.life, s = t.px * (k < 0.15 ? 0.5 + (k / 0.15) * 0.65 : 1.15 - Math.min(0.15, (k - 0.15) * 0.6)); this.text(t.s, t.x, t.y - k * 60 * this.upx, s, t.c, 1 - k ** 3); }
+    if (this.bt.count) { const u = this.use('text'); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tGly); gl.uniform1i(u.uT, 0); this.bt.flush(); }
+  }
+  flushParts() { if (!this.bp.count) return; this.use('part'); this.bp.flush(); }
+  putFloor(it, T) { let x = it.x, r = it.rot; if (it.crab) { x += Math.sin(T * 0.35 + it.crab) * 150; r = Math.sin(T * 9 + it.crab) * 0.05 * Math.abs(Math.cos(T * 0.35 + it.crab)); const o = it.rot; it.rot = r; this.putDeco(it, x, this.floor(x) + it.y, 1, 0); it.rot = o; return; } this.putDeco(it, x, this.floor(x) + it.y, 1, (1 - it.z) * 0.14, 0.84 + it.z * 0.2); }
+
+  bgSchools(dt, V, us) {
+    const z = ZONES[this.themed && this.w ? this.w.theme : ZONES.findIndex((q) => q.id === this.zones[this.zi(V.x)].id)], small = Object.keys(z.fish).filter((k) => !SPECIES[k].upright && SPECIES[k].tier <= 5).sort((a, b) => SPECIES[a].tier - SPECIES[b].tier); const span = V.w / us + 900;
+    for (const s of this.schools) { s.x += s.sp * dt; let sx = (s.x - V.x * 0.42) % span; if (sx < 0) sx += span; const big = s.i > 4, sp = big ? Object.keys(z.fish).filter((k) => SPECIES[k].tier >= 5 && !SPECIES[k].upright)[0] || small[0] : small[Math.floor(s.pick * Math.min(4, small.length))]; const n = big ? 1 : s.off.length;
+      for (let i = 0; i < n; i++) { const o = s.off[i], x = V.x + (sx - span / 2 + o[0] * 130 + Math.sin(this.time * 0.6 + o[2] * 9) * 12) * us, y = V.y + (s.y * 1000 + o[1] * 60 + Math.sin(this.time * 0.8 + o[2] * 20) * 9) * us; this.putFish({ layer: sp, anim: sp, x, y, ang: s.sp > 0 ? 0 : Math.PI, flip: s.sp > 0 ? 1 : -1, L: (big ? 230 : s.s * (1.4 + o[2] * 0.6)) * us, phase: this.time * (big ? 3 : 9) + o[2] * 9, amp: 0.55, fog: big ? 0.74 : 0.52 }); } }
+    this.drawFish();
+  }
+  motes(V, T) { const n = 60, k = V.h / 1000, W = V.w * 1.2, H = V.h * 1.2, st = this.pal.stars; for (let i = 0; i < n; i++) { const a = (i * 0.61803) % 1, b = (i * 0.41421) % 1, d = 0.6 + ((i * 7) % 10) / 14; let x = (a * W - V.x * d * 0.9 + T * 14 * (b - 0.5) * k) % W, y = (b * H - V.y * d * 0.9 - T * (6 + a * 14) * k) % H; if (x < 0) x += W; if (y < 0) y += H; const g = i % 3 === 0; this.bp.push(V.x - W / 2 + x, V.y - H / 2 + y, (g ? 5.5 : 3) * k * d, 0, g && st > 0.3 ? 0.3 : 0.75, 0.95, 1, (0.16 + 0.14 * Math.sin(T * (1 + a) + i)) * (g ? 1.5 : 1), 0, 0, 1, 0); } }
+  ambient(dt, V, X0, X1, Y0, Y1) { const ps = this.ps; for (const x of this.vents) if (x > X0 && x < X1 && Math.random() < dt * 5 && Math.sin(this.time * 0.4 + x) > -0.2) { const y = this.floor(x); if (y < Y1 + 300) ps.add({ k: 1, x: x + (Math.random() - 0.5) * 18, y: y - 6, s: 2.5 + Math.random() * 8, life: 6, up: 120, dr: 1.2, c: [0.8, 0.97, 1], al: 0.8, rot: Math.random(), back: Math.random() < 0.6 }); } if (Math.random() < dt * 4) ps.add({ k: 1, x: lerp(X0, X1, Math.random()), y: lerp(V.y, Y1, Math.random()), s: (1.5 + Math.random() * 6) * (V.h / 1000), life: 4.5, up: 90, dr: 1.3, c: [0.8, 0.97, 1], al: 0.55, rot: Math.random() }); }
+
+  worldBack(w, me, T) {
+    const b = this.bp;
+    if (w.cfg.gates && me) for (const z of w.zones) if (z.x0 > 0 && Math.abs(z.x0 - this.view.x) < this.view.w * 0.6 + 200) { const lock = me.stage < z.stage, H = 2300; b.push(z.x0, 2100, lock ? 130 : 80, 0, ...(lock ? [1, 0.32, 0.22] : [0.25, 1, 0.85]), lock ? 0.95 : 0.35, 10, 0, H / 130, T); }
+    if (w.ring) b.push(w.ring.x, w.ring.y, w.ring.r * 1.0, 0, 0.8, 0.35, 1, 0.95, 13, 0, 1, T);
+    for (const it of w.items) { const v = it; if (v.k === 'orb') { const c = [[0.3, 1, 0.75], [1, 0.75, 0.3], [0.45, 0.8, 1], [1, 0.5, 0.85]][v.hue || 0], s = 17 + 2 * Math.sin(T * 3 + v.id); b.push(v.x, v.y + Math.sin(T * 1.5 + v.id) * 5, s * Math.max(1, this.view.h / 1500), 0, ...c, Math.min(1, v.age * 2), 11, 0, 1, T); } else if (v.k === 'coin') { const s = (13 + Math.min(16, v.v ** 0.6 * 1.8)) * Math.max(1, this.view.h / 1350), al = v.life < 3 ? 0.5 + 0.5 * Math.sin(T * 14) : 1; b.push(v.x, v.y, s * 1.9, 0, 1, 0.7, 0.2, 0.28 * al, 0, 0, 1, 0); b.push(v.x, v.y + (v.still ? Math.sin(T * 2 + v.id) * 4 : 0), s, 0, 1, 1, 1, al, 5, 0, 1, T * 4 + v.id * 1.3); } else if (v.k === 'chest' && !v.open) b.push(v.x, v.y - 40, 150, 0, 1, 0.75, 0.25, 0.3 + 0.12 * Math.sin(T * 2.4), 0, 0, 1, 0); }
+    for (const h of w.hazards) { const c = hex(h.col || h.by?.def?.col || '#ff5040'); if (h.k === 'circle') { const k = clamp(h.t / h.warn, 0, 1); b.push(h.x, h.y, h.r, 0, 1, 0.25 + 0.2 * (1 - k), 0.2, 0.95, 7, 0, 1, k); } else if (h.k === 'line') { b.push(h.x + (Math.cos(h.ang) * h.len) / 2, h.y + (Math.sin(h.ang) * h.len) / 2, h.len / 2, h.ang, 1, 0.3, 0.22, 0.85, 9, 0, h.w / (h.len / 2), clamp((h.t / h.warn) * 1.4, 0, 1)); } }
+  }
+  worldFish(w, me, dt, alpha, X0, X1, Y0, Y1, labels) {
+    this.wear = []; let spine = null; const list = w.fish.filter((f) => !f.dead).sort((a, b) => a.S - b.S || a.id - b.id), seen = new Set(), T = this.time;
+    for (const f of list) {
+      seen.add(f.id); let v = this.vis.get(f.id); if (!v) this.vis.set(f.id, (v = { ph: Math.random() * 9, flip: Math.cos(f.ang) < 0 ? -1 : 1, mouth: 0, bend: 0, L: f.L * (f.age < 0.5 ? 0.3 : 1), flash: 0, amp: 0.5, a: 0, layer: f.sp.id }));
+      const x = lerp(f.px, f.x, alpha), y = lerp(f.py, f.y, alpha); let ang = f.pang + angDiff(f.pang, f.ang) * alpha; const sp = hypot(f.vx + f.kx, f.vy + f.ky);
+      v.a = Math.min(1, v.a + dt * 2.5); v.L = damp(v.L, f.L, 6, dt); v.flash = Math.max(0, v.flash - dt * 5); v.gulp = Math.max(0, (v.gulp || 0) - dt * 4.5); v.evo = Math.max(0, (v.evo || 0) - dt * 1.4);
+      const wantA = clamp(0.3 + sp / 420, 0.3, f.boosting ? 1.5 : 1.15); v.amp = damp(v.amp, wantA, 5, dt); v.ph += dt * (3.2 + sp * 0.026) * clamp((90 / f.L) ** 0.38, 0.42, 1.3) * (f.boosting ? 1.35 : 1); v.bend = damp(v.bend, clamp((f.turn || 0) * 0.9, -0.75, 0.75), 6, dt);
+      const cs = Math.cos(ang); if (Math.abs(cs) > 0.12) v.fl = cs < 0 ? -1 : 1; v.flip = damp(v.flip, v.fl || 1, 13, dt); v.mouth = damp(v.mouth, v.gulp > 0.4 ? 0.1 : f.mouth, f.mouth > v.mouth ? 16 : 11, dt);
+      if (x < X0 - v.L || x > X1 + v.L || y < Y0 - v.L || y > Y1 + v.L) { if (!f.spine) continue; }
+      let flip = Math.abs(v.flip) < 0.12 ? 0.12 * Math.sign(v.flip || 1) : v.flip, up = f.sp.upright; if (up) { ang = f.sp.id === 'jelly' ? 0 : clamp(f.vy * 0.0006, -0.4, 0.4) * (v.fl || 1); if (f.sp.id === 'jelly') flip = 1; }
+      const boss = f.kind === 'boss', idle = TEETH[f.sp.id] ? 0.1 : 0, invis = f.act.invis ? (f === me ? 0.38 + 0.06 * Math.sin(T * 5) : 0.06) : 1, blink = f.inv > 0 && f.inv < 90 && !boss && f.age > 0.4 ? 0.88 + 0.12 * Math.sin(T * 22) : 1;
+      const o = { layer: boss ? f.def.layer : f.sp.id, anim: boss ? f.def.anim : f.sp.id, x, y, ang, flip, L: v.L * (1 + Math.sin(v.gulp * Math.PI) * 0.07 + v.evo * 0.16 * Math.sin(v.evo * 20)), skin: f.skin || 0, phase: v.ph, amp: v.amp, bend: up ? 0 : v.bend, mouth: Math.max(v.mouth, idle, boss ? f.mouth : 0), flash: Math.max(v.flash, v.evo * 0.9, boss && f.stun > 0 ? 0.12 + 0.1 * Math.sin(T * 10) : 0), glow: 1 + (f.frenzy > 0 ? 0.6 : 0) + (boss ? 0.5 + 0.3 * Math.sin(T * 3) : 0), status: f.weakT > 0 ? 1 : f.frenzy > 0 ? 2 : 0, alpha: v.a * invis * blink * (boss ? f.alpha : 1), hat: f.hat, fin: f.fin, tint: f.kind === 'npc' ? this.npcTint(f) : undefined };
+      if (up && f.sp.id === 'seahorse' && (v.fl || 1) < 0) { o.ang = Math.PI + ang; }
+      if (f.spine) { o.batch = this.bs; o.flip = v.fl || 1; o.L = f.L * 0.62; spine = new Float32Array(f.spine.flat()); }
+      if (f.aura && f.aura !== 'none' && invis === 1) drawAura(this.bp, f.aura, x, y, v.L, T); this.putFish(o); if (f.hat !== undefined || f.fin !== undefined) if (!f.spine) this.wear.push(o);
+      const tx = x - Math.cos(ang) * v.L * 0.45, ty = y - Math.sin(ang) * v.L * 0.45; if ((f.kind !== 'npc' || f.boosting) && invis === 1 && sp > 60) emitTrail(this.ps, f.trail || 'none', tx, ty, v.L, ang, T, dt * (f.boosting ? 60 : f.trail && f.trail !== 'none' ? 32 : 9));
+      if (f.boosting && Math.random() < dt * 26) this.ps.add({ k: 14, x: tx + (Math.random() - 0.5) * v.L * 0.3, y: ty + (Math.random() - 0.5) * v.L * 0.3, vx: f.vx * 0.3, vy: f.vy * 0.3, s: v.L * 0.4, asp: 0.045, rot: ang, life: 0.35, c: [0.7, 0.95, 1], al: 0.5, back: true });
+      if (this.labels && !boss && me && invis > 0.2) this.label(f, me, x, y, v, labels, up);
+    }
+    for (let i = this.ghosts.length - 1; i >= 0; i--) { const g = this.ghosts[i]; g.t += dt / 0.17; if (g.t >= 1 || !this.layer[g.f.sp.id] && this.layer[g.f.sp.id] !== 0) { this.ghosts.splice(i, 1); continue; } const b = g.by, k = g.t, m = b.L * (0.34 - 0.2 * k), mx = b.x + Math.cos(b.ang) * m, my = b.y + Math.sin(b.ang) * m; g.x = lerp(g.f.x, mx, k); g.y = lerp(g.f.y, my, k); this.bf.push(...[g.x, g.y, g.f.ang + k * 0.6, g.v.fl || 1, (g.f.L / 1.72) * (1 - k * 0.8), this.layer[g.f.sp.id], g.f.skin || 0, ANIM[g.f.sp.id] || 0, this.time * 30, 1.2, 0, 0.6, ...(ART[g.f.sp.id].mouth || [0, 0, 0]), 0, 1, 1, 1, 1 - k * k, 0, 1, 0, 0]); }
+    if (this.vis.size > 400) for (const id of this.vis.keys()) if (!seen.has(id)) this.vis.delete(id); return spine;
+  }
+  npcTint(f) { return (f._tint ||= (() => { const h = (f.id * 0.618) % 1, k = 0.12; return [1 - k / 2 + k * h, 1 - k / 2 + k * ((h * 7) % 1), 1 - k / 2 + k * ((h * 13) % 1)]; })()); }
+  label(f, me, x, y, v, out, up) {
+    const oy = y - v.L * (up ? 0.3 : f.sp.h * 0.5 + 0.03) - 15 * this.upx, n = Math.max(1, Math.round(f.S)); let c = [1, 1, 1];
+    if (f !== me) { const danger = !f.gentle && f.S * (f.weakT > 0 ? 0.75 : 1) >= me.S * 1.12, eat = me.S >= f.S * (f.weakT > 0 ? 0.75 : 1) * 1.12 && !f.sp.neutral; c = f.sp.id === 'jelly' && me.S < f.S * 1.6 ? [0.5, 1, 0.95] : danger ? [1, 0.36, 0.3] : eat ? [0.62, 1, 0.5] : f.gentle ? [0.8, 0.9, 1] : [1, 0.86, 0.35]; }
+    out.push([n, x, oy, f === me ? 21 : f.kind === 'rival' ? 18 : clamp(12 + (v.L / this.view.h) * 40, 12, 20), c, v.a * (f.kind === 'npc' ? 0.88 : 1)]);
+    if (f.kind === 'rival') out.push([f.name, x, oy - 19 * this.upx, 14, [0.92, 0.97, 1], 0.95 * v.a]);
+    if (f.kind !== 'npc' && f !== me && f.hp < f.maxHp) { const w = 26 * this.upx; this.bp.push(x, oy + 16 * this.upx, w, 0, 0.1, 0.1, 0.15, 0.7, 14, 0, 0.1, 0); this.bp.push(x - w * (1 - f.hp / f.maxHp), oy + 16 * this.upx, w * (f.hp / f.maxHp), 0, 1, 0.4, 0.3, 1, 14, 0, 0.12, 0); }
+  }
+  worldFront(w, me, T, V) {
+    const b = this.bp;
+    for (const f of w.fish) { if (f.dead) continue; const v = this.vis.get(f.id); if (!v) continue;
+      if (f.act.shield) b.push(f.x, f.y, v.L * 0.68, 0, 0.35, 0.72, 1, 0.95 * Math.min(1, f.act.shield * 2), 8, 0, 1, T); else if (f.kind === 'player' && f.inv > 0.8 && f.inv < 90) b.push(f.x, f.y, v.L * 0.66, 0, 0.5, 1, 0.85, 0.5, 8, 0, 1, T);
+      if (f.act.magnet) for (let i = 0; i < 3; i++) { const k = 1 - ((T * 0.9 + i / 3) % 1); b.push(f.x, f.y, (560 + f.L) * k + v.L * 0.3, 0, 1, 0.78, 0.2, 0.55 * (1 - k) * Math.min(1, k * 5), 3, 0.08, 1, T); }
+      if (f.act.poison) { const R = w.poisonR(f); b.push(f.x, f.y, R * 1.12, T * 0.35, 0.28, 0.72, 0.05, 0.34, 4, 0.3, 1, T); b.push(f.x, f.y, R, -T * 0.5, 0.5, 1, 0.1, 0.2, 4, 0.7, 1, T); if (Math.random() < 0.5) this.ps.add({ k: 1, x: f.x + (Math.random() - 0.5) * R * 1.5, y: f.y + (Math.random() - 0.5) * R * 1.5, s: 4 + Math.random() * 9, life: 1.2, up: 90, c: [0.6, 1, 0.2], rot: Math.random() }); }
+      if (f.act.invis && f === me && Math.random() < 0.3) this.ps.add({ k: 2, x: f.x + (Math.random() - 0.5) * f.L * 0.8, y: f.y + (Math.random() - 0.5) * f.L * 0.4, s: 12 + f.L * 0.06, life: 0.6, c: [0.8, 0.7, 1] });
+      if (f.stun > 0 && f.kind === 'boss') for (let i = 0; i < 5; i++) { const a = T * 3 + (i / 5) * TAU, hx = f.x + Math.cos(f.ang) * f.L * (f.spine ? 0 : 0.3), hy = f.y + Math.sin(f.ang) * f.L * (f.spine ? 0 : 0.3) - f.L * f.def.h * 0.55; b.push(hx + Math.cos(a) * 95, hy + Math.sin(a) * 26, 34, T * 2, 1, 0.9, 0.35, 1, 2, 0, 1, T); }
+      if (me && me.perk === 'smell' && f !== me && f.hp < f.maxHp * 0.6 && f.kind !== 'boss') b.push(f.x, f.y, v.L * 0.7, 0, 1, 0.1, 0.1, 0.35 + 0.2 * Math.sin(T * 6), 3, 0.15, 1, T); }
+    for (const h of w.hazards) { const c = hex(h.col || h.by?.def?.col || '#7fe8ff'); if (h.k === 'ring') { b.push(h.x, h.y, h.r, 0, ...c, clamp((h.max - h.r) / 300, 0, 1), 3, 60 / h.r, 1, T); b.push(h.x, h.y, h.r * 0.93, 0, ...c, 0.4 * clamp((h.max - h.r) / 300, 0, 1), 3, 40 / h.r, 1, T); } else if (h.k === 'bolt') { b.push(h.x, h.y, h.r * 2.6, h.t * 3, ...c, 1, 12, 0, 1, T); if (Math.random() < 0.6) this.ps.add({ k: 0, x: h.x, y: h.y, s: 18, life: 0.4, c, al: 0.6 }); } else if (h.k === 'mine') { const k = h.warn - h.t < 1 ? 0.5 + 0.5 * Math.sin(T * 26) : 0.5 + 0.2 * Math.sin(T * 5); b.push(h.x, h.y, 54, T, ...c, 1, 12, 0, 1, T); b.push(h.x, h.y, h.r, 0, c[0], c[1], c[2], 0.22 + 0.3 * k, 3, 0.05, 1, T); } }
+  }
+
+  // ───────────── Menü-Fisch & Vorschaubilder
+  hero(h, dt, V) {
+    this.wear = []; const T = this.time, s = (this.hs ||= { x: h.x, y: h.y, s: h.s, p: 0, ph: 0 }); for (const k of ['x', 'y', 's']) s[k] = damp(s[k], h[k], 6, dt); if (this.hk !== h.key) { this.hk = h.key; s.pop = 1; this.ps.bubbles(V.x + (s.x - 0.5) * V.w, V.y + (s.y - 0.5) * V.h, 18, V.h * 0.1, [3, 10], 200); } s.pop = Math.max(0, (s.pop || 0) - dt * 2.2); s.ph += dt * 5.2;
+    const L = s.s * V.h * (1 + 0.12 * Math.sin(s.pop * 9) * s.pop), x = V.x + (s.x - 0.5) * V.w + Math.sin(T * 0.7) * V.h * 0.012, y = V.y + (s.y - 0.5) * V.h + Math.sin(T * 1.1) * V.h * 0.014, up = SPECIES[h.sp].upright, ang = up ? 0 : Math.sin(T * 0.6) * 0.06; const bite = Math.max(0, Math.sin(T * 0.8) - 0.8) * 4;
+    const o = { layer: h.sp, anim: h.sp, x, y, ang, flip: 1, L, skin: h.skin, phase: s.ph, amp: 0.55, bend: Math.sin(T * 0.5) * 0.12, mouth: up ? 0 : Math.max(bite, TEETH[h.sp] ? 0.12 : 0), glow: 1.1, hat: h.hat, fin: h.fin };
+    if (h.aura && h.aura !== 'none') drawAura(this.bp, h.aura, x, y, L, T); this.bp.push(x, y, L * 0.8, 0, 0.5, 0.9, 1, 0.16, 0, 0, 0.7, 0); this.putFish(o); this.wear.push(o); emitTrail(this.ps, h.trail || 'none', x - L * 0.46, y, L, 0, T, dt * (h.trail && h.trail !== 'none' ? 34 : 8));
+    this.nl = 0; 
+  }
+  /** Vorschaubild in ein 2D-Canvas zeichnen (gesammelt vor dem nächsten Frame) */
+  thumb(canvas, o) { this.thumbs.push([canvas, o]); }
+  runThumbs() {
+    const gl = this.gl, keep = [this.view, this.fogA, this.fogB, this.L, this.time]; let n = 0; this.view = { x: 0, y: 0, w: 2, h: 1 }; this.fogA = this.fogB = [0, 0, 0]; this.L = { ...PAL[0], caus: 0.25, sunK: 1.05 }; this.lp ||= new Float32Array(56); this.lc ||= new Float32Array(42); this.nl = 0; this.time = 2.2;
+    while (this.thumbs.length && n++ < 7) {
+      const [c, o] = this.thumbs.shift(); if (!c.isConnected) { n--; continue; } const W = 2 * Math.floor(Math.min(this.W, 320, this.H * 2) / 2), H = W / 2; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);
+      this.wear = [];
+      if (o.trail) { const tmp = new Particles(200); for (let i = 0; i < 70; i++) { emitTrail(tmp, o.trail, 0.25, 0, 0.9, 0, 0, 1); tmp.update(0.024); for (const p of tmp.a) p.x -= 0.022; } for (const p of tmp.a) p.back = false; tmp.draw(this.bp, false); this.flushParts(); }
+      if (o.aura) { drawAura(this.bp, o.aura, 0, 0, 0.85, 2.2); this.flushParts(); }
+      if (o.deco) { const d = this.deco[o.deco], h = 0.84, a = Math.min(h * d.asp, 1.6), hh = a / d.asp; this.bd.push(0, 0.44, a, hh, 0, 1, d.i, 0, ...d.uv, 1, 1, 1, 0, 0, 0, 1, 1); this.drawDeco(); } else { const up = SPECIES[o.sp].upright; this.putFish({ layer: o.sp, anim: o.sp, x: o.trail ? 0.42 : 0, y: 0, ang: 0, flip: 1, L: (o.trail ? 0.95 : up ? 1.62 : 1.56) * (o.aura ? 0.6 : 1), skin: o.skin || 0, phase: 2.2, amp: 0.4, mouth: TEETH[o.sp] ? 0.35 : 0, tint: o.dark ? [0.02, 0.05, 0.1] : undefined, glow: o.dark ? 0 : 1 }); this.drawFish(); }
+      const x = c.getContext('2d'); const cw = clamp(Math.ceil((c.clientWidth || 160) * devicePixelRatio), 48, 320); c.width = cw; c.height = Math.round(cw / 2); x.imageSmoothingQuality = 'high'; x.drawImage(this.canvas, 0, this.H - H, W, H, 0, 0, c.width, c.height);
+    }
+    [this.view, this.fogA, this.fogB, this.L, this.time] = keep;
+  }
+}

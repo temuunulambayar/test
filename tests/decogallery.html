@@ -1,0 +1,16 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Deko-Galerie (Entwicklung)</title><canvas id="c" style="display:block"></canvas><body style="margin:0">
+<script type="module">
+import { createGL, program, Batch, grid, texArray, setLayer } from '../src/render/gl.js';
+import { DECO_VS, DECO_FS } from '../src/render/shaders.js';
+import { bakeDeco, DECO_NAMES, BIG_NAMES } from '../src/render/decoart.js';
+const big = location.search.includes('big'), N = big ? BIG_NAMES : DECO_NAMES, S = big ? 1024 : 512;
+const c = document.getElementById('c'), W = c.width = 1500, H = c.height = 1100, gl = createGL(c);
+const col = texArray(gl, S, S, N.length), nor = texArray(gl, S, S, N.length); const t0 = performance.now();
+const uv = N.map((n, i) => { const b = bakeDeco(n, S); setLayer(gl, col, S, S, i, b.col); setLayer(gl, nor, S, S, i, b.nor); return b.uv; }); console.log('bake', performance.now() - t0);
+for (const t of [col, nor]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); }
+const P = program(gl, DECO_VS, DECO_FS), B = new Batch(gl, ...grid(1, 6, -.5, .5, 0, 1), 5), cols = big ? 4 : 7, cw = W / cols, ch = H / Math.ceil(N.length / cols);
+N.forEach((n, i) => { const u = uv[i], a = (u[2] - u[0]) / (u[3] - u[1]), h = Math.min(ch * .9, cw * .92 / a); B.push(cw * (i % cols + .5), ch * ((i / cols | 0) + .97), h * a, h, 0, 1, i, 0, ...u, 1, 1, 1, 0, 0, 0, 1, 1); });
+gl.viewport(0, 0, W, H); gl.clearColor(.05, .33, .5, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(P.p); const U = P.u;
+gl.uniform2f(U.uCam, W / 2, H / 2); gl.uniform1f(U.uPar, 1); gl.uniform2f(U.uView, 2 / W, -2 / H); gl.uniform1f(U.uTime, 3); gl.uniform3f(U.uSun, .95, .92, .8); gl.uniform3f(U.uAmb, .42, .52, .62); gl.uniform3f(U.uRim, .3, .6, .7); gl.uniform1f(U.uCaus, .4);
+gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, col); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, nor); gl.uniform1i(U.uNor, 1); B.flush(); document.title = 'ready';
+</script>
