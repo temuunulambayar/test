@@ -75,6 +75,15 @@ export function setLayer(gl, tex, w, h, layer, px) {
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
   gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
 }
+/** Einzelne Ebene samt Mipmaps nachladen, ohne das ganze Feld neu zu berechnen */
+export function setMips(gl, tex, w, h, layer, px) {
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); const lv = Math.floor(Math.log2(Math.max(w, h))) - 2;
+  for (let l = 0; l < lv; l++) {
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, l, 0, 0, layer, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const W = w >> 1, H = h >> 1, q = new Uint8Array(W * H * 4);
+    for (let y = 0, o = 0; y < H; y++) for (let x = 0; x < W; x++) { const a = (y * 2 * w + x * 2) * 4, b = a + w * 4; for (let k = 0; k < 4; k++, o++) q[o] = (px[a + k] + px[a + 4 + k] + px[b + k] + px[b + 4 + k] + 2) >> 2; }
+    px = q; w = W; h = H;
+  }
+}
 export function tex2d(gl, canvas) {
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);

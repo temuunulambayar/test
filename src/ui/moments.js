@@ -2,6 +2,7 @@
 import { I } from './icons.js';
 import { SPECIES, STAGES, RARITY, formAt } from '../data/species.js';
 import { ABILITIES, CATALOG } from '../data/skins.js';
+import { FORMS } from '../data/creatures.js';
 import { ZONES } from '../data/zones.js';
 import { bubbles, corals, count, rays, sparks, still } from './ornament.js';
 import { clamp } from '../core/math.js';
@@ -12,14 +13,14 @@ export const time = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).p
 export const coin = (n) => `<span class="coin">${I.coin}<span>${num(n)}</span></span>`;
 export const thumb = (o, cls = '') => `<canvas class="${cls}" data-t='${JSON.stringify(o)}'></canvas>`;
 /** Vorschaubild für ein Shop-Stück */
-export const itemThumb = (cat, i, sp) => (cat === 'skins' ? { sp, skin: i.shader } : cat === 'species' ? { sp: i.id, skin: 0 } : i.id === 'none' ? { sp, skin: 0 } : cat === 'hats' ? { deco: 'hat_' + i.id } : cat === 'fins' ? { deco: 'fin_' + i.id } : cat === 'trails' ? { sp, skin: 0, trail: i.id } : { sp, skin: 0, aura: i.id });
+export const itemThumb = (cat, i, sp) => (cat === 'skins' ? { sp, skin: i.shader, form: i.form } : cat === 'species' ? { sp: i.id, skin: 0 } : i.id === 'none' ? { sp, skin: 0 } : cat === 'hats' ? { deco: 'hat_' + i.id } : cat === 'fins' ? { deco: 'fin_' + i.id } : cat === 'trails' ? { sp, skin: 0, trail: i.id } : { sp, skin: 0, aura: i.id });
 export const paint = (ui, root) => { for (const c of root.querySelectorAll('canvas[data-t]')) ui.g.scene.thumb(c, JSON.parse(c.dataset.t)); };
 const put = (ui, cls, html, ms) => { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; ui.r.append(e); paint(ui, e); if (ms) setTimeout(() => e.remove(), ms); return e; };
 
 /** Neue Evolutionsstufe */
 export function evolve(ui, e, me, gates) {
   ui.r.querySelector('.evolve')?.remove(); const un = Object.values(ABILITIES).find((a) => a.stage === e.stage && a.cd), z = gates && ZONES.find((q) => q.stage === e.stage && e.stage), neu = e.from !== e.to;
-  const el = put(ui, 'evolve', `${rays()}${thumb({ sp: e.to, skin: me.skin, big: 1 })}<div class="tx"><b class="st">STUFE ${e.stage + 1}</b><h2>${neu ? SPECIES[e.to].n : STAGES[e.stage].name}</h2><p>${[neu && STAGES[e.stage].name, un && `<span class="tagx" style="--a:${un.col}">${I[Object.keys(ABILITIES).find((k) => ABILITIES[k] === un)]}${un.n}</span>`, z && `<span class="tagx" style="--a:${z.rim}">${I.map}${z.n}</span>`].filter(Boolean).join('')}</p></div>`, 3000);
+  const el = put(ui, 'evolve', `${rays()}${thumb({ sp: e.to, skin: me.skin, form: me.form, big: 1 })}<div class="tx"><b class="st">STUFE ${e.stage + 1}</b><h2>${me.form ? FORMS[me.form].n.split(',')[0] : neu ? SPECIES[e.to].n : STAGES[e.stage].name}</h2><p>${[(neu || me.form) && STAGES[e.stage].name, un && `<span class="tagx" style="--a:${un.col}">${I[Object.keys(ABILITIES).find((k) => ABILITIES[k] === un)]}${un.n}</span>`, z && `<span class="tagx" style="--a:${z.rim}">${I.map}${z.n}</span>`].filter(Boolean).join('')}</p></div>`, 3000);
   sparks(el.querySelector('canvas'), 22, ['#7dfff0', '#ffd84a', '#ff7de0', '#ffffff'], { d: 220, s: 11 }); const l = ui.h?.lvl; if (l) { l.classList.remove('pop'); void l.offsetWidth; l.classList.add('pop'); sparks(l, 12, ['#ffd84a', '#7dfff0'], { d: 70 }); }
 }
 /** Bossauftritt mit Kinobalken */
@@ -38,7 +39,7 @@ export const lossTitle = (k, ring) => (k ? HOW[k.how] : ring ? 'VOM RING VERSCHL
 /** Ergebnisbildschirm. R kommt aus Game.settle(), R.killer ist die Momentaufnahme des echten Täters (oder null). */
 export function over(ui, R) {
   ui.canGo = false; const K = R.killer, port = innerWidth < innerHeight, low = innerHeight <= 520, d = ui.save.d, nx = R.next, lose = !R.win;
-  const show = R.win || !K ? { layer: R.sp, sp: R.sp, skin: R.skin, hat: R.hat, fin: R.fin, trail: d.eq.trails, aura: d.eq.auras } : K;
+  const show = R.win || !K ? { layer: R.sp, sp: R.sp, skin: R.skin, form: R.form, hat: R.hat, fin: R.fin, trail: d.eq.trails, aura: d.eq.auras } : K;
   ui.g.finHero = { ...show, x: port ? 0.5 : low ? 0.245 : 0.25, y: port ? 0.17 : low ? 0.47 : 0.47, s: port ? 0.155 : Math.min(0.74, (innerWidth / innerHeight) * 0.4) * (K?.spine && !R.win ? 0.62 : 1), flip: R.win || !K ? 1 : -1, jump: true, rim: R.win ? '#ffc93c' : K?.col || '#ff3d6a', key: 'fin' + Math.random() };
   const tile = (ic, v, n, c) => `<div style="--t:${c}">${ic}<b data-v="${v}">0</b><span>${n}</span></div>`, best = R.newBest ? '<span class="new">Neuer Rekord!</span>' : `Rekord ${num(R.best)}`;
   const el = put(ui, `veil fin ${R.win ? 'win' : 'lose'}`, `${bubbles(9, 3)}${corals('dark')}
@@ -46,7 +47,7 @@ export function over(ui, R) {
     <div class="dlg"><h1 class="${R.win ? 'good' : 'bad'}">${esc(R.title)}</h1>${R.sub ? `<p class="sub">${esc(R.sub)}</p>` : ''}
       <div class="score"><span id="sc">0</span><small>Score · ${best}</small></div>
       <div class="stats">${tile(I.size, R.end, 'Endgröße', '#7dfff0')}${tile(I.clock, R.time, 'Überlebt', '#8fb8ff')}${tile(I.fish, R.eaten, 'Gefressen', '#7dff6a')}${tile(I.coin, R.coins, 'Münzen', '#ffd24a')}${tile(I.evo, R.stage + 1, 'Höchste Stufe', '#d79bff')}</div>
-      ${nx && lose ? `<div class="near"><div><span>${nx.k > 0.75 ? 'So knapp! ' : ''}Dir fehlten ${nx.k > 0.5 ? 'nur noch' : 'noch'} <b>${num(Math.max(1, Math.ceil(nx.need)))}</b> Größe bis Stufe ${R.stage + 2}</span></div><div class="vit xp"><u><i></i></u><em></em></div>${thumb({ sp: nx.sp, skin: R.skin, dark: nx.sp !== R.sp })}</div>` : ''}
+      ${nx && lose ? `<div class="near"><div><span>${nx.k > 0.75 ? 'So knapp! ' : ''}Dir fehlten ${nx.k > 0.5 ? 'nur noch' : 'noch'} <b>${num(Math.max(1, Math.ceil(nx.need)))}</b> Größe bis Stufe ${R.stage + 2}</span></div><div class="vit xp"><u><i></i></u><em></em></div>${thumb({ sp: nx.sp, skin: R.skin, form: R.form, dark: !R.form && nx.sp !== R.sp })}</div>` : ''}
       ${R.bonus ? `<p class="bonus">${I.star}${R.bonus}</p>` : ''}
       <div class="acts"><button class="btn go big" data-a="restart">${I.redo}PLAY AGAIN</button><button class="btn big" data-a="menu">${I.home}MAIN MENU</button>${R.revive ? `<button class="btn buy" data-a="revive" ${d.coins < R.revive ? 'disabled' : ''}>${I.heart}Wiederbeleben ${coin(R.revive)}</button>` : ''}<button class="btn sm ${R.revive ? '' : 'wide'}" data-a="shop">${I.shop}Shop</button></div></div>`);
   ui.r.querySelectorAll('.hint, .banner, .evolve, .bossin').forEach((q) => q.remove()); const A = ui.g.audio, q = still() ? 0 : 1;

@@ -33,6 +33,16 @@ Zahlen über den Fischen: Grün ist Beute, Rot frisst dich, Gelb ist ungefähr g
 
 **Multiplayer später:** `World` kennt beliebig viele Spieler (`addPlayer`, `setInput(id, …)`, `step`) und meldet Änderungen über `events`. Sie läuft unverändert in Node, könnte also auf einem Server rechnen. Netzwerkcode gibt es noch nicht; die Rivalen in der Rangliste sind KI-Gegner.
 
+## Kreaturen & Seltenheit
+36 Kreaturen mit eigenem Körper, eigener Bewegung und eigener Wirkung, dazu 16 Farbskins. Sechs Stufen, aufsteigend: Selten, Super Rare, Episch, Mythisch, Legendär, Superlegendär. Kreaturen ändern nur das Aussehen, nie die Regeln.
+
+- `src/data/creatures.js`: eine Zeile je Kreatur (Name, Stufe, Preis, Bewegung, Lichtstil, Effekt, Freischaltbedingungen)
+- `src/render/creatureart*.js`: die Malerei. Bilder entstehen erst bei Bedarf und in kleinen Häppchen, höchstens acht liegen gleichzeitig im Speicher der Grafikkarte
+- `src/render/creaturefx.js`: Aura, Spur und Lichtbänder je Kreatur · `src/render/showcase.js`: Bühne und Enthüllung je Stufe
+- `src/core/unlock.js`: Zähler und Bedingungen · `src/ui/shop.js`: Regal, Filter, Karten, Großansicht
+
+Alle Kreaturen auf einen Blick: `tests/gallery.html?set=new`.
+
 ## Schwierigkeit
 
 Die ganze Kurve steht in `src/data/difficulty.js`, eine Zeile je Evolutionsstufe: Anteil und Größe der Räuber, wie viele gleichzeitig jagen dürfen, Sichtweite, Ausdauer, Schaden, Ruhepausen. `node tools/balance.mjs 24 6` lässt einen unbeholfenen Bot 24 Runden spielen und zeigt, wann er stirbt und wächst.
@@ -46,7 +56,7 @@ Beides lässt sich in den Einstellungen getrennt abschalten. „Weniger Effekte�
 ## Entwickeln
 
 - `npm test`: Simulation, Bosse, Modi, Challenges, Spielstand, Tagesbelohnung, Täter-Erfassung, Vibration, Musik
-- `node tests/e2e.cjs desktop` (auch `phone`, `landscape`): bedient das echte Spiel im Browser. Ein zweites und drittes Argument wählen Bildordner und Teil (`shop`, `runde`, `modi`). Braucht Playwright und ein laufendes `npm start`
+- `node tests/e2e.cjs desktop` (auch `phone`, `landscape`): bedient das echte Spiel im Browser. Ein zweites und drittes Argument wählen Bildordner und Teil (`shop`, `sammlung`, `runde`, `modi`). Braucht Playwright und ein laufendes `npm start`
 - `npm run build`: erzeugt `dist/fish-io.html`
 
 Schriften: Kanit und Nunito, beide SIL Open Font License (`assets/OFL-*.txt`).

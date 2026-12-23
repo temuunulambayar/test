@@ -5,7 +5,8 @@ import { killerInfo } from './killer.js';
 import { makeRng, clamp, angDiff, hypot, smooth, TAU } from '../core/math.js';
 import { SPECIES, STAGES, stageOf, lengthOf, formAt } from '../data/species.js';
 import { ZONES, WORLD_H } from '../data/zones.js';
-import { ABILITIES, SKINS, HATS } from '../data/skins.js';
+import { ABILITIES, CLASSIC, HATS } from '../data/skins.js';
+import { RIVAL_FORMS } from '../data/creatures.js';
 import { MODES } from '../data/modes.js';
 import { difficultyAt } from '../data/difficulty.js';
 import { TICK, EAT_RATIO, eff, canEat, mouthPos, bodyDist } from './rules.js';
@@ -17,7 +18,7 @@ export class World {
   constructor({ mode = 'classic', challenge = null, seed = Date.now(), assist = 0 } = {}) {
     this.assist = assist; // 0…3, siehe data/difficulty.js
     this.modeId = mode; this.cfg = { ...MODES[mode], ...(challenge || {}) }; this.challenge = challenge;
-    this.nextId = 1; this.rng = makeRng(seed); this.t = 0; this.events = []; this.fish = []; this.items = []; this.hazards = []; this.boss = null;
+    this.nextId = 1; this.seed0 = seed >>> 0; this.rng = makeRng(seed); this.t = 0; this.events = []; this.fish = []; this.items = []; this.hazards = []; this.boss = null;
     this.inputs = new Map(); this.players = []; this.over = false; this.difficulty = 1; this.wave = 0;
     this.H = WORLD_H; this.theme = this.cfg.zone ?? 0;
     this.zones = this.cfg.zone === undefined ? ZONES : [{ ...ZONES[this.cfg.zone], x0: 0, x1: this.cfg.w, w: this.cfg.w, stage: 0 }];
@@ -52,7 +53,7 @@ export class World {
   addPlayer(p) {
     const sp = formAt(p.species, stageOf(this.cfg.start)); const z = this.zones[0];
     const x = this.ring ? this.ring.x : this.cfg.zone === undefined ? z.x0 + 2200 : this.W / 2;
-    const f = this.make({ kind: 'player', name: p.name || 'Du', sp, startSp: p.species, S: this.cfg.start, x, y: this.ring ? this.ring.y : 1750, skin: p.skin, hat: p.hat, fin: p.fin, trail: p.trail, aura: p.aura, perk: SPECIES[p.species].perk?.[0], up: p.upgrades || {}, inv: 3.5, persona: 'player' });
+    const f = this.make({ kind: 'player', name: p.name || 'Du', sp, startSp: p.species, S: this.cfg.start, x, y: this.ring ? this.ring.y : 1750, skin: p.skin, form: p.form || null, hat: p.hat, fin: p.fin, trail: p.trail, aura: p.aura, perk: SPECIES[p.species].perk?.[0], up: p.upgrades || {}, inv: 3.5, persona: 'player' });
     if (this.cfg.hp) f.hp = f.maxHp = this.cfg.hp;
     f.maxS = f.S; f.chests = 0; f.bosses = 0; f.sharks = 0; f.rivals = 0; f.zonesSeen = new Set(); f.maxCombo = 0; f.restT = 0; f.rush = 0; f.d = this.difficultyFor(f);
     this.players.push(f); populate(this, f); return f;
@@ -317,6 +318,9 @@ export class World {
     const l = this.fish.filter((f) => f.kind === 'player' || f.kind === 'rival').sort((a, b) => b.S - a.S);
     return { total: l.length, top: l.slice(0, n), rank: (f) => l.indexOf(f) + 1 };
   }
-  fashion() { const r = this.rng; return { skin: r.chance(0.55) ? r.pick(SKINS).shader : 0, hat: r.chance(0.3) ? r.pick(HATS).id : 'none', fin: 'none', trail: 'none', aura: 'none' }; }
+  /** Gestalt eines Rivalen: Hash statt Zufallsgenerator, damit Runden mit gleichem Startwert gleich verlaufen */
+  disguises() { return [0, 1, 2].map((i) => RIVAL_FORMS[((this.seed0 % RIVAL_FORMS.length) + i) % RIVAL_FORMS.length]); }
+  guise() { const h = (this.nextId * 0.61803) % 1, s = this.seed0 % RIVAL_FORMS.length; return h < 0.28 ? RIVAL_FORMS[(s + Math.floor((h / 0.28) * 3)) % RIVAL_FORMS.length] : null; }
+  fashion() { const r = this.rng; return { skin: r.chance(0.55) ? r.pick(CLASSIC).shader : 0, form: this.guise(), hat: r.chance(0.3) ? r.pick(HATS).id : 'none', fin: 'none', trail: 'none', aura: 'none' }; }
 }
 export { STAGES, PERSONA, TICK, EAT_RATIO, eff, canEat, mouthPos, bodyDist };

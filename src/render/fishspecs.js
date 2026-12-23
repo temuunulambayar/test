@@ -1,27 +1,27 @@
 // Zeichen-Spezifikation jeder Art. prof: [x, oben, unten] von der Nase zum Schwanzstiel.
 // mouth: [Gelenk-x, Gelenk-y, Kieferlänge]; Zähne/Animation stehen in data/species.js.
-const BLK = '#10131f';
+export const BLK = '#10131f';
 
-const caudal = (x, h, w, c, o = {}) => ({ // Schwanzflosse, gegabelt (fork) oder rund
+export const caudal = (x, h, w, c, o = {}) => ({ // Schwanzflosse, gegabelt (fork) oder rund
   r: [[x + 0.03, -h * 0.22], [x + 0.03, h * 0.22]],
   e: o.fork
     ? [[x - w * 0.45, -h * 0.55], [x - w, -h], [x - w * (1 - o.fork) - 0.02, -h * 0.3], [x - w * (1 - o.fork), 0], [x - w * (1 - o.fork) - 0.02, h * 0.3], [x - w, h], [x - w * 0.45, h * 0.55]]
     : [[x - w * 0.5, -h * 0.8], [x - w * 0.92, -h * 0.82], [x - w, 0], [x - w * 0.92, h * 0.82], [x - w * 0.5, h * 0.8]],
   c, n: o.n ?? 16, m: o.m, a: o.a, p: o.p,
 });
-const pec = (x, y, l, h, c, o = {}) => ({
+export const pec = (x, y, l, h, c, o = {}) => ({
   r: [[x, y - 0.03], [x - 0.02, y + 0.05]],
   e: [[x - l * 0.5, y - h * 0.35], [x - l, y + h * 0.15], [x - l * 0.92, y + h * 0.6], [x - l * 0.45, y + h * 0.55]], c, n: o.n ?? 9, m: o.m, a: o.a ?? 0.93,
 });
-const sharkTail = (x, c, k = 1) => ({
+export const sharkTail = (x, c, k = 1) => ({
   r: [[x + 0.05, -0.05], [x + 0.05, 0.05]],
   e: [[x - 0.08 * k, -0.14 * k], [x - 0.2 * k, -0.33 * k], [x - 0.3 * k, -0.43 * k], [x - 0.24 * k, -0.25 * k], [x - 0.13 * k, -0.02], [x - 0.15 * k, 0.12 * k], [x - 0.2 * k, 0.26 * k], [x - 0.1 * k, 0.16 * k]], c, n: 0,
 });
-const sharkDorsal = (x, y, w, h, c, o = {}) => ({ r: [[x, y], [x - w, y + 0.02]], e: [[x - w * 0.35, y - h * 0.55], [x - w * 0.86, y - h], [x - w * 0.86, y - h * 0.55], [x - w * 0.82, y - h * 0.15], [x - w * 1.08, y - 0.005]], c, n: 0, ...o });
-const sharkPec = (x, y, l, h, c, o = {}) => ({ r: [[x, y], [x - 0.15, y + 0.01]], e: [[x - l * 0.35, y + h * 0.5], [x - l * 0.85, y + h], [x - l, y + h * 0.98], [x - l * 0.75, y + h * 0.5], [x - 0.19, y + 0.03]], c, n: 0, a: 1, ...o });
+export const sharkDorsal = (x, y, w, h, c, o = {}) => ({ r: [[x, y], [x - w, y + 0.02]], e: [[x - w * 0.35, y - h * 0.55], [x - w * 0.86, y - h], [x - w * 0.86, y - h * 0.55], [x - w * 0.82, y - h * 0.15], [x - w * 1.08, y - 0.005]], c, n: 0, ...o });
+export const sharkPec = (x, y, l, h, c, o = {}) => ({ r: [[x, y], [x - 0.15, y + 0.01]], e: [[x - l * 0.35, y + h * 0.5], [x - l * 0.85, y + h], [x - l, y + h * 0.98], [x - l * 0.75, y + h * 0.5], [x - 0.19, y + 0.03]], c, n: 0, a: 1, ...o });
 
 /** Haikörper mit scharfer Gegenschattierung */
-const counter = (y0, col, jag = 0.02, x0 = 1, x1 = -0.7) => (c, h) => {
+export const counter = (y0, col, jag = 0.02, x0 = 1, x1 = -0.7) => (c, h) => {
   const pts = [];
   for (let i = 0; i <= 26; i++) { const x = x0 + (x1 - x0) * (i / 26); pts.push([x, y0(x) + (h.rng() - 0.5) * jag]); }
   c.beginPath(); h.curve(c, pts); c.lineTo(x1, 0.5); c.lineTo(x0, 0.5); c.closePath();
@@ -29,7 +29,7 @@ const counter = (y0, col, jag = 0.02, x0 = 1, x1 = -0.7) => (c, h) => {
   h.spots(c, 90, 0.002, 0.007, 'rgba(255,255,255,.10)', [-0.6, -0.35, 0.8, 0.05]);
   h.spots(c, 90, 0.003, 0.012, 'rgba(0,0,30,.10)', [-0.6, -0.35, 0.8, 0.05]);
 };
-const scars = (c, h, col = 'rgba(255,190,180,.55)') => {
+export const scars = (c, h, col = 'rgba(255,190,180,.55)') => {
   for (const [x, y, l, a] of [[0.3, -0.16, 0.16, 0.5], [0.27, -0.12, 0.14, 0.5], [-0.05, -0.1, 0.2, -0.35], [-0.08, -0.06, 0.15, -0.35], [-0.3, -0.06, 0.1, 0.7], [0.55, -0.12, 0.1, 1.1]]) {
     h.line(c, [[x, y], [x + Math.cos(a) * l * 0.5, y + Math.sin(a) * l * 0.5 - 0.01], [x + Math.cos(a) * l, y + Math.sin(a) * l]], 0.014, 'rgba(20,0,10,.4)');
     h.line(c, [[x, y + 0.004], [x + Math.cos(a) * l * 0.5, y + Math.sin(a) * l * 0.5 - 0.006], [x + Math.cos(a) * l, y + Math.sin(a) * l]], 0.007, col);
@@ -429,7 +429,7 @@ export const ART = {
     eye: [0.84, -0.062, 0.04, { i: '#ffe13a', i2: '#fff', slit: true, lid: '#0a4a48', ang: 0.6, scl: '#fff2b0' }], mouth: [0.74, 0.03, 0.23],
   },
 };
-function spl(P, t) { const n = P.length - 1, f = Math.min(t, 0.9999) * n, i = f | 0, u = f - i, g = (k) => P[Math.max(0, Math.min(n, k))]; return [0, 1].map((k) => 0.5 * (2 * g(i)[k] + (g(i + 1)[k] - g(i - 1)[k]) * u + (2 * g(i - 1)[k] - 5 * g(i)[k] + 4 * g(i + 1)[k] - g(i + 2)[k]) * u * u + (3 * g(i)[k] - g(i - 1)[k] - 3 * g(i + 1)[k] + g(i + 2)[k]) * u ** 3)); }
+export function spl(P, t) { const n = P.length - 1, f = Math.min(t, 0.9999) * n, i = f | 0, u = f - i, g = (k) => P[Math.max(0, Math.min(n, k))]; return [0, 1].map((k) => 0.5 * (2 * g(i)[k] + (g(i + 1)[k] - g(i - 1)[k]) * u + (2 * g(i - 1)[k] - 5 * g(i)[k] + 4 * g(i + 1)[k] - g(i + 2)[k]) * u * u + (3 * g(i)[k] - g(i - 1)[k] - 3 * g(i + 1)[k] + g(i + 2)[k]) * u ** 3)); }
 
 // Boss-Varianten teilen sich die Anatomie, erhalten aber eigene Zeichnung und Leuchtmuster.
 ART.b_megalodon = { ...ART.megalodon,

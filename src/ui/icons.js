@@ -1,6 +1,7 @@
 // Handgezeichnete SVG-Symbole (24er-Raster)
 const s = (p, v = '0 0 24 24') => `<svg viewBox="${v}" aria-hidden="true">${p}</svg>`;
 export const I = {
+  eye: s('<path d="M12 4.5c5 0 9 3.400 11 7.500-2 4.100-6 7.500-11 7.500S3 16.100 1 12c2-4.100 6-7.500 11-7.500z"/><circle cx="12" cy="12" r="4.600" fill="#12185e"/><circle cx="13.600" cy="10.400" r="1.500" fill="#fff"/>'),
   coin: s('<circle cx="12" cy="12" r="11" fill="#a35a06"/><circle cx="12" cy="11.2" r="10.2" fill="#ffc22e"/><circle cx="12" cy="11.2" r="7.6" fill="#f09a12"/><path d="M6.2 8.4l2.6 2a6 6 0 0 1 9.4.8 6 6 0 0 1-9.4.9l-2.6 2c.7-1.9.7-3.8 0-5.7z" fill="#fff3b8"/><circle cx="15" cy="10.6" r=".9" fill="#a35a06"/>'),
   shop: s('<path d="M4 8h16l-1.2 12.4a1.8 1.8 0 0 1-1.8 1.6H7a1.8 1.8 0 0 1-1.8-1.6z"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
   fish: s('<path d="M1.5 6.5c2.2 1 3.700 2.400 4.700 3.700C8.300 7 11.500 5.500 14.800 5.500c4 0 6.700 3 7.900 6.500-1.200 3.500-3.900 6.500-7.900 6.500-3.300 0-6.500-1.500-8.600-4.700-1 1.300-2.500 2.700-4.700 3.700 1-3.700 1-7.300 0-11z"/><circle cx="17.200" cy="10.400" r="1.500" fill="#04304f"/>'),

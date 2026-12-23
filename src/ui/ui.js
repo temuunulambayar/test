@@ -2,9 +2,11 @@
 import { I, MODE_ICON, STAT_ICON } from './icons.js';
 import { SPECIES, PLAYABLE, STAGES, RARITY, evoLine, formAt } from '../data/species.js';
 import { CATALOG, UPGRADES, ABILITIES } from '../data/skins.js';
+import { CREATURES, FORMS } from '../data/creatures.js';
 import { MODES, CHALLENGES } from '../data/modes.js';
 import { ZONES } from '../data/zones.js';
 import { levelOf } from '../core/save.js';
+import { unlocked } from '../core/unlock.js';
 import { claimGift, gift } from '../core/progress.js';
 import { RARES } from '../data/rares.js';
 import { ratioFor } from '../sim/rules.js';
@@ -12,12 +14,13 @@ import { Alerts } from './alerts.js';
 import { bubbles, corals, count, sparks, still } from './ornament.js';
 import { bar, coin, esc, evolve, bossIntro, itemThumb, num, over, paint, reward, thumb, time } from './moments.js';
 import { clamp } from '../core/math.js';
+import { RKEYS, bestOf, cardHtml, closeUnveil, creatureShelf, fresher, look, shelf, stageHtml, unveil } from './shop.js';
 
-const TABS = [['skins', 'Fish Skins', 'skin'], ['species', 'Fischarten', 'fish'], ['hats', 'Kronen & Hüte', 'crown'], ['fins', 'Flossen', 'finn'], ['trails', 'Schwimmspuren', 'wave'], ['auras', 'Auren', 'ring'], ['up', 'Fähigkeiten', 'bolt']];
-const AB_ORDER = ['dash', 'magnet', 'shield', 'invis', 'poison'], RAR = Object.keys(RARITY);
+const TABS = [['skins', 'Kreaturen & Skins', 'skin'], ['species', 'Fischarten', 'fish'], ['hats', 'Kronen & Hüte', 'crown'], ['fins', 'Flossen', 'finn'], ['trails', 'Schwimmspuren', 'wave'], ['auras', 'Auren', 'ring'], ['up', 'Fähigkeiten', 'bolt']];
+const AB_ORDER = ['dash', 'magnet', 'shield', 'invis', 'poison'], RAR = RKEYS;
 const NAV = [['shop', 'SHOP', 'shop', '#ffb52e', '#ff5a3c'], ['collection', 'FISH COLLECTION', 'fish', '#2ff0d0', '#0f9ad8'], ['missions', 'MISSIONS', 'scroll', '#9dff5a', '#12b06a', 'dm'], ['achievements', 'ACHIEVEMENTS', 'trophy', '#e08aff', '#7a35ff', 'a'], ['settings', 'SETTINGS', 'gear', '#9cc6ff', '#3f6bff']];
 /** Klang je Knopf; alles andere bekommt den normalen Tipp-Ton, null = die Aktion klingt selbst */
-const SOUND = { menu: 'back', resume: 'back', pick: 'tab', mode: 'tab', swap: 'tab', shop: 'page', collection: 'page', missions: 'page', achievements: 'page', settings: 'page', daily: 'page', setSeg: 'toggle', play: 'dive', goChal: 'dive', restart: 'dive', buy: null, claim: null, upg: null, equip: null, openGift: null, revive: null, closePrize: 'equip' };
+const SOUND = { menu: 'back', resume: 'back', pick: 'tab', mode: 'tab', swap: 'tab', shop: 'page', collection: 'page', missions: 'page', achievements: 'page', settings: 'page', daily: 'page', setSeg: 'toggle', play: 'dive', goChal: 'dive', restart: 'dive', buy: null, look: 'page', step: 'tab', filt: 'tab', skipUnveil: null, closeUnveil: 'back', claim: null, upg: null, equip: null, openGift: null, revive: null, closePrize: 'equip' };
 const vit = (cls, icon, txt = '', id = '') => `<div class="vit ${cls}" ${id ? `id="${id}"` : ''}><u><i class="g"></i><i></i></u><em></em>${icon}${txt}</div>`;
 
 export class UI {
@@ -30,12 +33,12 @@ export class UI {
     root.addEventListener('change', (e) => { if (e.target.dataset.set === 'sfx') game.audio.play('coin', { v: 5 }); });
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT') return; const S = this.g.state;
-      if (e.code === 'Escape' || e.code === 'KeyP') { if (this.r.querySelector('.prize')) this.closePrize(); else if (S === 'play') this.pause(); else if (S === 'pause') this.resume(); else if (e.code === 'Escape' && S === 'menu' && this.view !== 'menu') this.menu(); }
+      if (e.code === 'Escape' || e.code === 'KeyP') { if (this.r.querySelector('.prize')) this.closePrize(); else if (this.unv) this.closeUnveil(); else if (S === 'play') this.pause(); else if (S === 'pause') this.resume(); else if (e.code === 'Escape' && S === 'menu' && this.view !== 'menu') this.menu(); }
       if (e.code === 'Enter' && document.activeElement === document.body) { if (this.r.querySelector('.prize')) this.closePrize(); else if (S === 'menu' && this.view === 'menu') this.play(); else if (S === 'over' && this.canGo) this.restart(); }
     });
     this.toasts = document.createElement('div'); this.toasts.className = 'toasts';
   }
-  show(html, view) { this.r.innerHTML = html; this.r.append(this.toasts); this.view = view; this.pv = null; this.rar = null; paint(this, this.r); this.syncHero(); }
+  show(html, view) { this.unv = null; this.r.innerHTML = html; this.r.append(this.toasts); this.view = view; this.pv = null; this.rar = null; paint(this, this.r); this.syncHero(); }
   /** Lichtkreis unter dem Finger */
   ripple(b, e) { if (still() || !b.classList.contains('btn')) return; const q = b.getBoundingClientRect(), i = document.createElement('i'); i.className = 'rip'; i.style.left = (e.clientX || q.left + q.width / 2) - q.left + 'px'; i.style.top = (e.clientY || q.top + q.height / 2) - q.top + 'px'; b.append(i); setTimeout(() => i.remove(), 500); }
   /** Wellenvorhang zwischen Menü und Spiel */
@@ -44,20 +47,23 @@ export class UI {
 
   /** Welcher Fisch wo im Menü gezeigt wird */
   syncHero() {
+    if (this.unv) { this.g.hero = this.unv.hero(); return; }
     const e = { ...this.save.d.eq, ...(this.pv || {}) }, asp = innerWidth / innerHeight, port = asp < 1, low = innerHeight <= 520;
     const pos = this.view === 'menu' ? (port ? { x: 0.5, y: 0.4, s: 0.26 * Math.min(1, asp * 1.75) } : { x: low ? 0.52 : 0.5, y: low ? 0.41 : 0.43, s: Math.min(low ? 0.44 : 0.46, asp * 0.25) }) : this.view === 'side' ? (port ? { x: 0.5, y: 0.185, s: 0.17 * Math.min(1, asp * 1.8) } : { x: 0.205, y: low ? 0.43 : 0.4, s: Math.min(0.42, asp * 0.205) }) : null;
-    this.g.hero = pos && { ...pos, sp: e.species, skin: CATALOG.skins.find((s) => s.id === e.skins)?.shader || 0, hat: e.hats, fin: e.fins, trail: e.trails, aura: e.auras, rar: this.rar && { c: RARITY[this.rar].c, k: RAR.indexOf(this.rar) }, key: Object.values(e).join() + (this.view === 'side') };
+    this.g.hero = pos && { ...pos, sp: e.species, ...this.skinOf(e.skins), hat: e.hats, fin: e.fins, trail: e.trails, aura: e.auras, rar: this.rar && { c: RARITY[this.rar].c, c2: RARITY[this.rar].c2, k: RAR.indexOf(this.rar) }, key: Object.values(e).join() + (this.view === 'side') };
   }
+
+  skinOf(id) { const k = CATALOG.skins.find((s) => s.id === id); return { skin: k?.shader || 0, form: k?.form || null }; }
 
   // ───────────── Hauptmenü
   menu() {
     if (this.g.state === 'over') return this.dive(() => { this.g.toMenu(); this.menu(); });
-    this.g.toMenu(); const d = this.save.d, L = levelOf(d.xp), sp = SPECIES[d.eq.species], ready = this.g.progress.ready(), G = gift(this.save), n = (k) => { const c = k ? ready.filter((m) => k.includes(m.key[0])).length : 0; return c ? `<span class="dot">${c}</span>` : ''; }, sel = MODES[d.mode] ? d.mode : 'classic', T = this.g.progress.daily().filter((m) => !m.claimed).sort((a, b) => b.cur / b.goal - a.cur / a.goal)[0], many = d.owned.species.length > 1;
+    this.g.toMenu(); setTimeout(() => this.g.state === 'menu' && fresher(this), 1400); const d = this.save.d, L = levelOf(d.xp), ready = this.g.progress.ready(), G = gift(this.save), n = (k) => { const c = k ? ready.filter((m) => k.includes(m.key[0])).length : 0; return c ? `<span class="dot">${c}</span>` : ''; }, sel = MODES[d.mode] ? d.mode : 'classic', T = this.g.progress.daily().filter((m) => !m.claimed).sort((a, b) => b.cur / b.goal - a.cur / a.goal)[0], many = d.owned.species.length + CREATURES.filter((c) => d.owned.skins.includes(c.id)).length > 1, N = this.whoIs();
     this.show(`<div class="menu">${bubbles(12)}${corals()}
       <div class="logo" role="img" aria-label="FISH.IO"><svg viewBox="0 0 361 126"><use href="#logo"/></svg><span>Evolution of the Ocean</span></div>
       <div class="top"><div class="lvchip" title="Konto-Level"><b class="hex"><span>${L.level}</span></b><div><small>LEVEL</small>${vit('xp', '')}</div></div><div class="chip">${coin(d.coins)}</div></div>
       <nav>${NAV.map(([a, t, i, c1, c2, k]) => `<button class="btn nav" style="--c1:${c1};--c2:${c2}" data-a="${a}"><span class="orb">${I[i]}</span><span class="tx">${t}</span>${n(k)}</button>`).join('')}</nav>
-      <div class="who">${many ? `<button class="btn icon" data-a="swap|-1" aria-label="Voriger Fisch">${I.back}</button>` : ''}<div><h2>${sp.n}</h2><p>${esc(sp.txt)}</p></div>${many ? `<button class="btn icon next" data-a="swap|1" aria-label="Nächster Fisch">${I.back}</button>` : ''}</div>
+      <div class="who">${many ? `<button class="btn icon" data-a="swap|-1" aria-label="Voriger Fisch">${I.back}</button>` : ''}<div><h2>${N.n}</h2><p>${esc(N.d)}</p></div>${many ? `<button class="btn icon next" data-a="swap|1" aria-label="Nächster Fisch">${I.back}</button>` : ''}</div>
       <aside><button class="tile gift ${G.can ? 'now' : ''}" data-a="daily">${thumb({ deco: G.can ? 'chest' : 'chestOpen' })}<div><h3>DAILY REWARDS</h3><p>${G.can ? `Tag ${G.day}: jetzt abholen` : `Tag ${(G.day % 7) + 1} wartet morgen`}</p></div>${G.can ? '<span class="dot">!</span>' : ''}</button>${T ? `<button class="tile goal2" data-a="missions"><span class="orb">${STAT_ICON[T.stat] || I.star}</span><div><h3>${esc(T.text)}</h3>${vit('xp', '')}<p>${T.stat === 'maxTime' ? `${time(T.cur)} / ${time(T.goal)}` : `${num(T.cur)} / ${num(T.goal)}`} · ${coin(T.reward)}</p></div></button>` : ''}</aside>
       <div class="modes">${Object.entries(MODES).map(([k, m]) => `<button class="mode ${k === sel ? 'sel' : ''}" style="--m:${m.col}" data-a="mode|${k}"><span class="orb">${MODE_ICON[k]}</span><h3>${m.n}</h3><p>${m.d}</p></button>`).join('')}</div>
       <div class="go1"><i class="halo"></i><button class="btn go play" data-a="play">${I.play}<span>PLAY</span></button></div></div>`, 'menu');
@@ -65,7 +71,9 @@ export class UI {
     if (!this.save.persistent && !this.warned) { this.warned = 1; this.toast(I.lock, 'Speichern nicht möglich', 'Dein Browser blockiert lokalen Speicher – Fortschritt gilt nur für diese Sitzung.'); }
     if (G.can && d.intro > 0 && !this.greeted && this.g.booted) { this.greeted = 1; let calm = true; addEventListener('pointerdown', () => { calm = false; }, { once: true, capture: true }); setTimeout(() => calm && this.view === 'menu' && this.g.state === 'menu' && !this.diving && !this.r.querySelector('.veil') && this.daily(), 900); }
   }
-  swap(d) { const O = PLAYABLE.filter((id) => this.save.owns('species', id)), i = O.indexOf(this.save.d.eq.species); this.save.equip('species', O[(i + +d + O.length) % O.length]); const sp = SPECIES[this.save.d.eq.species], w = this.r.querySelector('.who'); w.querySelector('h2').textContent = sp.n; w.querySelector('p').textContent = sp.txt; this.syncHero(); }
+  /** Pfeile im Menü: eigene Fischarten und danach eigene Kreaturen */
+  swap(d) { const own = [...PLAYABLE.filter((id) => this.save.owns('species', id)).map((id) => ['species', id]), ...CREATURES.filter((c) => this.save.owns('skins', c.id)).map((c) => ['skins', c.id])], e = this.save.d.eq, i = own.findIndex(([k, id]) => (FORMS[e.skins] ? id === e.skins : k === 'species' && id === e.species)); this.save.equip(...own[(i + +d + own.length) % own.length]); const N = this.whoIs(), w = this.r.querySelector('.who'); w.querySelector('h2').textContent = N.n; w.querySelector('p').textContent = N.d; this.syncHero(); }
+  whoIs() { const c = FORMS[this.save.d.eq.skins], s = SPECIES[this.save.d.eq.species]; return c ? { n: c.n, d: c.d } : { n: s.n, d: s.txt }; }
   mode(k, b) { this.save.d.mode = k; this.save.write(); this.r.querySelectorAll('.mode').forEach((q) => q.classList.toggle('sel', q.dataset.a === 'mode|' + k)); sparks(b.querySelector('.orb'), 8, MODES[k].col, { d: 60 }); }
   play() { if (this.save.d.mode === 'challenge') return this.challenges(); this.launch(this.save.d.mode); }
   /** Handy: ins Vollbild und Querformat wechseln; klappt das nicht, freundlich ums Drehen bitten. */
@@ -100,33 +108,35 @@ export class UI {
   // ───────────── Shop & Sammlung
   shop(tab = 'skins') {
     if (tab instanceof Element) tab = 'skins'; this.isColl = false; if (this.g.state === 'over') return this.dive(() => { this.g.toMenu(); this.shop(tab); }); if (this.g.state !== 'menu') this.g.toMenu(); const same = this.view === 'side' && this.tab !== undefined && this.r.querySelector('.page.shop'); this.tab = tab; const top = this.scrolled === tab ? this.r.querySelector('.scroll')?.scrollTop || 0 : 0; this.scrolled = tab;
-    this.page('shop' + (same ? ' keep' : ''), 'Shop', TABS.find((t) => t[0] === tab)[1], `<div class="stage" id="stage"></div><div class="sheet"><div class="tabs">${TABS.map(([k, n, i]) => `<button class="${k === tab ? 'sel' : ''}" data-a="shop|${k}" aria-label="${n}">${I[i]}<span>${n}</span></button>`).join('')}</div><div class="scroll">${tab === 'up' ? this.upgrades() : `<div class="cards">${this.catalog(tab).map((i) => this.card(tab, i)).join('')}</div>`}</div></div>`, 'side');
+    this.page('shop' + (same ? ' keep' : ''), 'Shop', TABS.find((t) => t[0] === tab)[1], `<div class="stage" id="stage"></div><div class="sheet"><div class="tabs">${TABS.map(([k, n, i]) => `<button class="${k === tab ? 'sel' : ''}" data-a="shop|${k}" aria-label="${n}">${I[i]}<span>${n}</span></button>`).join('')}</div><div class="scroll">${tab === 'up' ? this.upgrades() : shelf(this, tab)}</div></div>`, 'side');
     this.r.querySelector('.scroll').scrollTop = top; this.r.querySelector('.tabs .sel')?.scrollIntoView({ inline: 'center', block: 'nearest' }); this.pick(tab, tab === 'up' ? '' : this.save.d.eq[tab]);
   }
   catalog(tab) { return tab === 'species' ? PLAYABLE.map((id) => ({ id, n: SPECIES[id].n, rar: SPECIES[id].rar, price: SPECIES[id].price, d: SPECIES[id].txt })) : CATALOG[tab]; }
-  card(tab, i) {
-    const d = this.save.d, own = this.save.owns(tab, i.id), eq = d.eq[tab] === i.id, k = RAR.indexOf(i.rar);
-    return `<button class="card r${k}" data-i="${i.id}" style="--r:${RARITY[i.rar].c}" data-a="pick|${tab}|${i.id}"><span class="gem">${RARITY[i.rar].n}</span>${thumb(itemThumb(tab, i, d.eq.species))}<h3>${i.n}</h3><span class="st ${eq ? 'eq' : own ? 'own' : d.coins < i.price ? 'poor' : 'can'}">${eq ? `${I.check}Ausgerüstet` : own ? `${I.check}Gekauft` : coin(i.price)}</span></button>`;
-  }
+  card(tab, i) { return cardHtml(this, tab, i); }
+  filt(kind, v) { (this.fil ||= {})[kind] = v; this.scrolled = null; const s = this.sel, x = this.r.querySelector('.filt')?.scrollLeft; this.shop(this.tab); const F = this.r.querySelector('.filt'); if (F) { F.scrollLeft = x; F.querySelectorAll('.sel').forEach((c) => c.parentNode.scrollTo?.({ left: c.offsetLeft - 90 })); } if (s && s[0] === this.tab) this.pick(...s); }
   pick(tab, id) {
     const st = this.r.querySelector('#stage'); if (!st) return; if (tab === 'up') { this.rar = null; st.innerHTML = `<h2>Fähigkeiten verbessern</h2><p>Upgrades gelten dauerhaft für jeden Fisch und jeden Modus.</p>`; return; }
-    const i = this.catalog(tab).find((q) => q.id === id), own = this.save.owns(tab, id), eq = this.save.d.eq[tab] === id, S = tab === 'species' ? SPECIES[id] : null; this.pv = { [tab]: id }; this.rar = i.rar; this.syncHero(); this.sel = [tab, id]; st.style.setProperty('--r', RARITY[i.rar].c); st.className = 'stage r' + RAR.indexOf(i.rar);
-    this.r.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', c.dataset.i === id));
-    st.innerHTML = `<i class="pod"></i><span class="rar">${RARITY[i.rar].n}</span><h2>${i.n}</h2><p>${esc(i.d || (id === 'none' ? 'Schlicht und stromlinienförmig.' : 'Passt auf jeden Fisch und wächst mit.'))}</p>${S ? `<span class="perk">${I.star}${S.perk[1]}</span><div class="evo" title="Evolutionslinie">${evoLine(id).map((e) => thumb({ sp: e, skin: 0 })).join(I.arrow)}</div>` : ''}${eq ? `<button class="btn on" disabled>${I.check}Ausgerüstet</button>` : own ? `<button class="btn on" data-a="equip|${tab}|${id}">Ausrüsten</button>` : `<button class="btn buy" data-a="buy|${tab}|${id}">Kaufen ${coin(i.price)}</button>`}`; paint(this, st);
+    const i = this.catalog(tab).find((q) => q.id === id); this.pv = tab === 'species' && FORMS[this.save.d.eq.skins] ? { species: id, skins: 'none' } : { [tab]: id }; this.rar = i.id === 'none' ? null : i.rar; this.syncHero(); this.sel = [tab, id]; st.style.setProperty('--r', RARITY[i.rar].c); st.style.setProperty('--r2', RARITY[i.rar].c2); st.className = 'stage r' + RAR.indexOf(i.rar);
+    this.r.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', c.dataset.a === `pick|${tab}|${id}`)); st.innerHTML = stageHtml(this, tab, i); paint(this, st);
   }
+  look() { look(this, ...this.sel); }
+  step(d) { look(this, ...this.sel, +d); }
+  skipUnveil() { this.unv?.skip(); }
+  closeUnveil() { closeUnveil(this); }
   buy(tab, id, b) {
-    const i = this.catalog(tab).find((q) => q.id === id), c0 = this.save.d.coins, k = RAR.indexOf(i.rar); if (!this.save.buy(tab, id, i.price)) { this.g.audio.play('no'); this.g.haptics.play('no'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); b.innerHTML = `Dir fehlen ${coin(i.price - this.save.d.coins)}`; return; }
-    this.g.audio.play(k > 2 ? 'unlock' : 'buy'); this.g.haptics.play(k > 2 ? 'reward' : 'buy'); this.g.progress.dirty = true; this.g.progress.check(); this.dress(tab, id); const q = this.r.querySelector('#wal span span'); if (q) count(q, c0 - this.save.d.coins, 600, (v) => num(c0 - v)); this.party(i.n, 'Gehört jetzt dir!', RARITY[i.rar].c, k);
+    const i = this.catalog(tab).find((q) => q.id === id), c0 = this.save.d.coins, k = RAR.indexOf(i.rar), free = unlocked(this.save.d, i); if (!this.save.buy(tab, id, i.price)) { this.g.audio.play('no'); this.g.haptics.play('no'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); if (free) b.innerHTML = `Dir fehlen ${coin(i.price - this.save.d.coins)}`; else { const n = b.closest('.stage, .unl')?.querySelector('.needs'); if (n) { n.classList.remove('nudge'); void n.offsetWidth; n.classList.add('nudge'); } } return; }
+    this.g.progress.dirty = true; this.g.progress.check(); this.dress(tab, id); const q = this.r.querySelector('#wal span span'); if (q) count(q, c0 - this.save.d.coins, 600, (v) => num(c0 - v));
+    if (i.form || k > 2 || (tab === 'species' && k > 0)) return unveil(this, tab, i); this.g.audio.play('buy'); this.g.haptics.play('buy'); this.party(i.n, 'Gehört jetzt dir!', RARITY[i.rar].c, k);
   }
   /** Feier auf der Bühne; blockiert nichts */
   party(a, b, col, k) { this.r.querySelector('.party')?.remove(); const e = document.createElement('div'), H = this.g.hero; e.className = 'party p' + k; e.style.setProperty('--r', col); e.innerHTML = `<i class="rays"></i><i class="rng"></i><div><b>${esc(b)}</b></div>`; e.style.left = H.x * 100 + '%'; e.style.top = H.y * 100 + '%'; this.r.append(e); setTimeout(() => e.remove(), 2100); this.g.scene.hk = '-'; sparks(null || e, 16 + k * 8, [col, '#fff', '#ffd84a'], { d: 160 + k * 40, s: 11, x: H.x * innerWidth, y: H.y * innerHeight }); }
-  equip(tab, id) { this.g.audio.play('equip'); this.g.haptics.play('buy'); this.dress(tab, id); this.g.scene.hk = '-'; sparks(null || this.r, 14, [RARITY[this.rar].c, '#fff'], { d: 140, x: this.g.hero.x * innerWidth, y: this.g.hero.y * innerHeight }); }
+  equip(tab, id) { if (this.unv) closeUnveil(this); this.g.audio.play('equip'); this.g.haptics.play('buy'); this.dress(tab, id); this.g.scene.hk = '-'; sparks(null || this.r, 14, [RARITY[this.rar].c, '#fff'], { d: 140, x: this.g.hero.x * innerWidth, y: this.g.hero.y * innerHeight }); }
   dress(tab, id) { this.save.equip(tab, id); this.isColl ? this.collection(true) : this.shop(tab); this.pick(tab, id); }
   upgrades() { const d = this.save.d; return `<div class="rows">${UPGRADES.map((u) => { const l = d.up[u.id] || 0, a = ABILITIES[u.id], p = u.price(l); return `<div class="row up" style="--m:${a.col}"><span class="orb">${I[u.id]}</span><div><h3>${u.n}</h3><p>${a.d} ${u.d}.</p><div class="pips">${[0, 1, 2, 3, 4].map((i) => `<i class="${i < l ? 'f' : ''}"></i>`).join('')}</div></div>${l >= u.max ? `<button class="btn on" disabled>MAX</button>` : `<button class="btn buy" data-a="upg|${u.id}" ${d.coins < p ? 'disabled' : ''}>${coin(p)}</button>`}</div>`; }).join('')}</div>`; }
   upg(id) { const u = UPGRADES.find((q) => q.id === id), l = this.save.d.up[id] || 0; if (l < u.max && this.save.upgrade(id, u.price(l))) { this.g.audio.play('buy'); this.g.haptics.play('buy'); this.shop('up'); const r = [...this.r.querySelectorAll('.row.up')][UPGRADES.indexOf(u)]; sparks(r.querySelectorAll('.pips i')[l], 14, ABILITIES[id].col, { d: 80 }); } }
   collection(keep) {
     const d = this.save.d, seen = d.seen, top = keep === true ? this.r.querySelector('.scroll')?.scrollTop || 0 : 0;
-    this.page('coll' + (keep === true ? ' keep' : ''), 'Fish Collection', `${d.owned.species.length} von ${PLAYABLE.length} Fischen · ${RARES.filter((q) => d.rares[q.id]).length} von ${RARES.length} seltenen Funden`, `<div class="stage" id="stage"></div><div class="sheet"><div class="scroll"><h2 class="sec">Deine Fische</h2><div class="cards">${PLAYABLE.map((id) => { const S = SPECIES[id], own = d.owned.species.includes(id), k = RAR.indexOf(S.rar); return `<button class="card r${k}" data-i="${id}" style="--r:${RARITY[S.rar].c}" data-a="pick|species|${id}"><span class="gem">${RARITY[S.rar].n}</span>${thumb({ sp: id, skin: 0, dark: !own && !seen[id] })}<h3>${own || seen[id] ? S.n : '???'}</h3><span class="st ${d.eq.species === id ? 'eq' : own ? 'own' : ''}">${d.eq.species === id ? `${I.check}Ausgerüstet` : own ? `${I.check}Freigeschaltet` : seen[id] ? `${num(seen[id])}× gefressen` : 'Noch nie gefressen'}</span></button>`; }).join('')}</div><h2 class="sec">Seltene Funde</h2><div class="cards">${RARES.map((q) => { const got = d.rares[q.id]; return `<div class="card r3 ${got ? '' : 'miss'}" style="--r:#ffd75a">${thumb({ sp: q.sp, skin: got ? q.skin : 0, dark: !got })}<h3>${got ? q.n : '???'}</h3><p>${got ? q.txt : 'Lebt im Gebiet ' + ZONES[q.zone].n}</p><span class="st own">${got ? got + '× gefangen' : ''}</span></div>`; }).join('')}</div></div></div>`, 'side'); this.isColl = true; this.pick('species', d.eq.species); this.r.querySelector('.scroll').scrollTop = top;
+    this.page('coll' + (keep === true ? ' keep' : ''), 'Fish Collection', `${d.owned.species.length} von ${PLAYABLE.length} Fischen · ${CREATURES.filter((q) => d.owned.skins.includes(q.id)).length} von ${CREATURES.length} Kreaturen · ${RARES.filter((q) => d.rares[q.id]).length} von ${RARES.length} seltenen Funden`, `<div class="stage" id="stage"></div><div class="sheet"><div class="scroll">${creatureShelf(this)}<h2 class="sec">Deine Fische</h2><div class="cards">${PLAYABLE.map((id) => { const S = SPECIES[id], own = d.owned.species.includes(id), k = RAR.indexOf(S.rar); return `<button class="card r${k}" data-i="${id}" style="--r:${RARITY[S.rar].c}" data-a="pick|species|${id}"><span class="gem">${RARITY[S.rar].n}</span>${thumb({ sp: id, skin: 0, dark: !own && !seen[id] })}<h3>${own || seen[id] ? S.n : '???'}</h3><span class="st ${d.eq.species === id ? 'eq' : own ? 'own' : ''}">${d.eq.species === id ? `${I.check}Ausgerüstet` : own ? `${I.check}Freigeschaltet` : seen[id] ? `${num(seen[id])}× gefressen` : 'Noch nie gefressen'}</span></button>`; }).join('')}</div><h2 class="sec">Seltene Funde</h2><div class="cards">${RARES.map((q) => { const got = d.rares[q.id]; return `<div class="card r2 ${got ? '' : 'miss'}" style="--r:#ffd75a">${thumb({ sp: q.sp, skin: got ? q.skin : 0, dark: !got })}<h3>${got ? q.n : '???'}</h3><p>${got ? q.txt : 'Lebt im Gebiet ' + ZONES[q.zone].n}</p><span class="st own">${got ? got + '× gefangen' : ''}</span></div>`; }).join('')}</div></div></div>`, 'side'); this.isColl = true; keep === true && this.sel ? this.pick(...this.sel) : d.eq.skins !== 'none' && bestOf(d.eq.skins) ? this.pick('skins', d.eq.skins) : this.pick('species', d.eq.species); this.r.querySelector('.scroll').scrollTop = top;
   }
 
   // ───────────── Missionen & Erfolge
@@ -164,7 +174,7 @@ export class UI {
     set(h.hs, String(Math.round(p.S))); set(h.hst, STAGES[p.stage].name); set(h.lvl.lastElementChild, String(p.stage + 1)); const hp = clamp(p.hp / p.maxHp, 0, 1); bar(h.hhp, hp); set(h.hpn, `${Math.ceil(Math.max(0, p.hp))} / ${Math.round(p.maxHp)}`); h.hhp.classList.toggle('low', hp < 0.35); bar(h.hen, p.energy);
     if (p.coins !== this.c0) { const d = p.coins - this.c0; if (this.c0 >= 0 && d > 0) this.plusCoins(d); this.c0 = p.coins; set(h.hc.children[1], num(p.coins)); h.hc.classList.remove('bump'); void h.hc.offsetWidth; h.hc.classList.add('bump'); }
     const s0 = STAGES[p.stage], s1 = STAGES[p.stage + 1], ek = p.sp.id + p.stage, k = s1 ? clamp((p.S - s0.s) / (s1.s - s0.s), 0, 1) : 1, G = this.gr; bar(h.evb, k); set(h.evt, s1 ? `${num(p.S)} / ${s1.s}` : 'Apex Predator');
-    if (ek !== this.evoKey) { this.evoKey = ek; G.k = k; G.q = Math.floor(k * 4); this.g.scene.thumb(h.ev0, { sp: p.sp.id, skin: p.skin }); if (s1) this.g.scene.thumb(h.ev1, { sp: formAt(p.startSp, p.stage + 1), skin: p.skin }); else h.ev1.width = 1; }
+    if (ek !== this.evoKey) { this.evoKey = ek; G.k = k; G.q = Math.floor(k * 4); this.g.scene.thumb(h.ev0, { sp: p.sp.id, skin: p.skin, form: p.form }); if (s1) this.g.scene.thumb(h.ev1, { sp: formAt(p.startSp, p.stage + 1), skin: p.skin, form: p.form }); else h.ev1.width = 1; }
     G.t -= dt; if (s1 && k > G.k + 0.003 && G.t <= 0) { G.k = k; G.t = 0.16; const q = h.evb.getBoundingClientRect(); sparks(h.evb, 3, ['#7dfff0', '#fff'], { d: 26, s: 5, x: q.left + q.width * k }); } if (Math.floor(k * 4) > G.q) { G.q = Math.floor(k * 4); if (G.q < 4) { this.g.audio.play('grow', { step: G.q }); h.evb.classList.remove('surge'); void h.evb.offsetWidth; h.evb.classList.add('surge'); } }
     for (const id of AB_ORDER) { const A = this.ab[id], a = ABILITIES[id], lock = p.stage < a.stage; if (A.lock !== lock) { A.lock = lock; A.b.classList.toggle('lock', lock); if (!lock) { A.b.classList.add('new'); setTimeout(() => A.b.classList.remove('new'), 6000); } } if (lock) continue; if (A.en) this.prop(A.en, p.energy * 100); const cd = Math.max(0, p.cd[id] || 0), act = id === 'dash' ? p.dash > 0 || p.boosting : !!p.act[id]; this.prop(A.cd, (1 - cd / w.cooldownOf(p, id)) * 100); set(A.n, cd > 0 && !act && id !== 'dash' ? String(Math.ceil(cd)) : ''); if (A.was > 0 && cd <= 0) { this.flash(A.b, 'ready'); if (id !== 'dash') this.g.haptics.play('ready'); } A.was = cd; if (A.act !== act) { A.act = act; A.b.classList.toggle('act', act); } A.b.classList.toggle('wait', cd > 0 && !act); }
     this.alerts.tick(w, p, this.g.scene.view, dt);
@@ -196,7 +206,7 @@ export class UI {
 
   // ───────────── Dialoge
   pause() { if (this.g.state !== 'play') return; this.g.pause(true); this.pauseView(); }
-  pauseView() { this.r.querySelector('.veil')?.remove(); const v = document.createElement('div'), m = this.g.me, w = this.g.world; v.className = 'veil pau'; v.innerHTML = `${bubbles(8, 6)}<div class="dlg"><div class="pl"><h1>Pause</h1>${thumb({ sp: m.sp.id, skin: m.skin, big: 1 })}<p>${STAGES[m.stage].name} · Größe ${num(m.S)} · ${time(w.t)}</p><div class="acts"><button class="btn go big wide" data-a="resume">${I.play}Weiterschwimmen</button><button class="btn" data-a="restart">${I.redo}Neustart</button><button class="btn" data-a="quit">${I.home}Main Menu</button></div></div><div class="opts">${this.settingsRows(false)}</div></div>`; this.r.append(v); paint(this, v); }
+  pauseView() { this.r.querySelector('.veil')?.remove(); const v = document.createElement('div'), m = this.g.me, w = this.g.world; v.className = 'veil pau'; v.innerHTML = `${bubbles(8, 6)}<div class="dlg"><div class="pl"><h1>Pause</h1>${thumb({ sp: m.sp.id, skin: m.skin, form: m.form, big: 1 })}<p>${STAGES[m.stage].name} · Größe ${num(m.S)} · ${time(w.t)}</p><div class="acts"><button class="btn go big wide" data-a="resume">${I.play}Weiterschwimmen</button><button class="btn" data-a="restart">${I.redo}Neustart</button><button class="btn" data-a="quit">${I.home}Main Menu</button></div></div><div class="opts">${this.settingsRows(false)}</div></div>`; this.r.append(v); paint(this, v); }
   resume() { this.r.querySelector('.veil')?.remove(); this.g.pause(false); }
   restart() { this.dive(() => { this.r.querySelector('.veil')?.remove(); this.g.restart(); }); }
   quit() { this.dive(() => this.g.quit()); }

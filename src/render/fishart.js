@@ -41,12 +41,14 @@ function drawFin(c, f) {
     const t = i / n;
     const e = spline(edge, t);
     const rx = a[0] + (b[0] - a[0]) * t, ry = a[1] + (b[1] - a[1]) * t;
-    const mx = (rx + e[0]) / 2 + (fp[1] - mid[1]) * 0.05, my = (ry + e[1]) / 2 + 0.01;
-    for (const [w, col, o] of [[0.011, 'rgba(0,0,20,.30)', 0], [0.005, 'rgba(255,255,255,.34)', 0.005]]) {
-      c.beginPath(); c.moveTo(rx + o, ry); c.quadraticCurveTo(mx + o, my, e[0] + o, e[1]);
-      c.strokeStyle = col; c.lineWidth = w; c.stroke();
+    const mx = (rx + e[0]) / 2 + (fp[1] - mid[1]) * 0.05, my = (ry + e[1]) / 2 + 0.01, u = spline(edge, t - 0.34 / n), v = spline(edge, t + 0.34 / n), qx = rx * 0.16 + mx * 0.48 + e[0] * 0.36, qy = ry * 0.16 + my * 0.48 + e[1] * 0.36;
+    for (const [w, col, o] of [[0.009, 'rgba(0,0,24,.26)', 0], [0.0045, 'rgba(255,255,255,.42)', 0.005]]) {
+      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(rx + o, ry); c.quadraticCurveTo(mx + o, my, e[0] + o, e[1]); c.stroke();
+      c.lineWidth = w * 0.6; for (const q of [u, v]) { c.beginPath(); c.moveTo(qx + o, qy); c.quadraticCurveTo((qx + q[0]) / 2 + o, (qy + q[1]) / 2, q[0] + o, q[1]); c.stroke(); } // Strahlen gabeln sich zum Saum hin
     }
   }
+  if (n && (f.a ?? 0.94) < 1) { c.save(); c.globalCompositeOperation = 'destination-out'; const q = c.createRadialGradient(mid[0], mid[1], far * 0.45, mid[0], mid[1], far * 1.02); q.addColorStop(0, 'rgba(0,0,0,0)'); q.addColorStop(1, 'rgba(0,0,0,.42)'); c.fillStyle = q; c.fillRect(-1, -0.5, 2, 1); c.restore(); }
+  { const q = c.createRadialGradient(mid[0], mid[1], 0, mid[0], mid[1], far * 0.5); q.addColorStop(0, 'rgba(0,4,30,.34)'); q.addColorStop(1, 'rgba(0,4,30,0)'); c.fillStyle = q; c.fillRect(-1, -0.5, 2, 1); }
   if (f.m) {
     c.beginPath(); curve(c, edge); c.strokeStyle = f.m[0]; c.lineWidth = f.m[1] * 2; c.stroke();
     if (f.m[2]) { c.beginPath(); curve(c, edge); c.strokeStyle = f.m[2]; c.lineWidth = f.m[1] * 0.6; c.stroke(); }
@@ -98,7 +100,10 @@ function drawEye(c, e) {
   c.fillStyle = 'rgba(255,255,255,.55)'; circ(ix + ir * 0.35, iy + ir * 0.38, r * 0.09); c.fill();
 }
 
-export function bakeFish(id, W, H) {
+let GRAIN;
+function skinGrain() { if (GRAIN) return GRAIN; const r = makeRng(7), N = 256, g = new Float32Array(N * N); for (const [oct, a] of [[16, 0.45], [32, 0.3], [64, 0.25]]) { const q = Float32Array.from({ length: oct * oct }, () => r()); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const fx = (x / N) * oct, fy = (y / N) * oct, ix = fx | 0, iy = fy | 0, u = fx - ix, v = fy - iy, at = (i, j) => q[(j % oct) * oct + (i % oct)]; g[y * N + x] += a * ((at(ix, iy) * (1 - u) + at(ix + 1, iy) * u) * (1 - v) + (at(ix, iy + 1) * (1 - u) + at(ix + 1, iy + 1) * u) * v); } } return (GRAIN = g); }
+
+function* paintSteps(id, W, H) {
   const A = ART[id];
   const rng = makeRng(hashStr(id));
   const S = 220;
@@ -124,7 +129,7 @@ export function bakeFish(id, W, H) {
     c.closePath();
   };
   const h = {
-    rng, bodyPath, curve,
+    rng, bodyPath, curve, fin: drawFin, eye: drawEye,
     at: (x) => { const i = clamp(Math.round(px(x)), 0, W - 1); return [top[i], bot[i]]; },
     /** gebogenes Querband */
     band(c, x, w, col, bend = 0.05, edge) {
@@ -157,6 +162,7 @@ export function bakeFish(id, W, H) {
     cf.globalCompositeOperation = 'source-over';
   }
 
+  yield;
   // Ebene 2: Körper
   const cb = ctxFor(W, H);
   bodyPath(cb); cb.save(); cb.fillStyle = A.cols[1]; cb.fill(); cb.clip();
@@ -188,6 +194,7 @@ export function bakeFish(id, W, H) {
   }
   cb.restore();
 
+  yield;
   // Ebene 3: Brustflossen & Aufsätze, Ebene 4: Auge
   const ct = ctxFor(W, H);
   if (A.over) A.over(ct, h);
@@ -200,6 +207,7 @@ export function bakeFish(id, W, H) {
   const cg = ctxFor(W, H); // Leuchtmaske
   if (A.glow) A.glow(cg, h);
 
+  yield;
   // Zusammensetzen
   const D = [cf, cb, ct, ce, cg].map((c) => c.getImageData(0, 0, W, H).data);
   const col = new Uint8Array(W * H * 4), nor = new Uint8Array(W * H * 4);
@@ -207,21 +215,23 @@ export function bakeFish(id, W, H) {
   const headX = A.gill ? A.gill[0] : 0.45;
   const lum = new Float32Array(W * H);
   const flat = A.flat ?? 0;
-  const rgb = [0, 0, 0];
+  const rgb = [0, 0, 0], grain = skinGrain(), P0 = A.prof[0], P1 = A.prof[A.prof.length - 1], soft = P1[2] - P1[1] > 0.06 && !A.hard ? 0.09 : 0; // Schwanzstiel läuft weich in die Flosse aus
+  void P0;
   for (let y = 0, i = 0; y < H; y++) {
+    if (y % 12 === 11) yield;
     const ly = (y + 0.5) / H - 0.5;
     for (let x = 0; x < W; x++, i++) {
       const o = i * 4, lx = ((x + 0.5) / W) * 2 - 1;
       let r = 0, g = 0, b = 0, a = 0, nx = 0, ny = 0, mask = 1;
-      const over = (d, k) => {
-        const s = d[o + 3] / 255; if (!s) return 0;
+      const over = (d, k, q = 1) => {
+        const s = (d[o + 3] / 255) * q; if (!s) return 0;
         const inv = 1 - s;
         r = r * inv + (d[o] / 255) * s; g = g * inv + (d[o + 1] / 255) * s; b = b * inv + (d[o + 2] / 255) * s; a = a * inv + s;
         nx *= inv; ny *= inv; if (k) mask = mask * inv;
         return s;
       };
       over(D[0]);
-      const sb = over(D[1]);
+      const sb = over(D[1], false, soft ? clamp((lx - P1[0]) / soft, 0, 1) : 1);
       if (sb) {
         const t = top[x], bo = bot[x], half = Math.max((bo - t) / 2, 1e-3), v = clamp((ly - (t + bo) / 2) / half, -1, 1);
         const xl = Math.max(0, x - 3), xr = Math.min(W - 1, x + 3);
@@ -231,14 +241,12 @@ export function bakeFish(id, W, H) {
         let gx = -slope * q * 0.75, gy = (v / (q + 0.16)) * 0.85;
         if (flat) { gx *= 1 - flat; gy *= 1 - flat; }
         let sh = 0;
-        if (sk && lx < headX) { // Schuppenmuster
-          const fade = clamp((headX - lx) / 0.12, 0, 1) * (1 - Math.abs(v) ** 6);
-          const row = Math.floor(ly / (ss * 0.36)), fy = ly / (ss * 0.36) - row - 0.5;
-          const fx0 = lx / ss + (row & 1) * 0.5, fx = fx0 - Math.floor(fx0) - 0.5;
-          const dd = Math.hypot(fx + 0.35, fy * 0.95);
-          const e = clamp((dd - 0.42) * 4.5, 0, 1) - clamp((dd - 0.75) * 5, 0, 1);
-          sh = (e * 0.55 - 0.12) * fade * sk; gx += (fx + 0.1) * fade * sk * 1.1; gy += fy * fade * sk * 0.8;
+        if (sk && lx < headX) { // Überlappende Rundschuppen: jede trägt Rand, Glanz und Neigung
+          const fade = clamp((headX - lx) / 0.14, 0, 1) * (1 - Math.abs(v) ** 5) * (0.55 + 0.45 * clamp((lx + 0.75) / 0.5, 0, 1)), hh = ss * 0.42; let bd = 9, bx = 0, by = 0;
+          const row0 = Math.floor(ly / hh); for (let k = -1; k < 2; k++) { const row = row0 + k, off = (row & 1) * 0.5, cx = (Math.floor(lx / ss - off) + off + 1) * ss, cy = (row + 0.5) * hh; for (let m = 0; m < 2; m++) { const X = cx - m * ss, dx = (lx - X) / ss, dy = (ly - cy) / ss, d = Math.hypot(dx, dy); if (d < 0.62 && X < bd) { bd = X; bx = dx; by = dy; } } }
+          if (bd < 9) { const d = Math.hypot(bx, by) / 0.62, e = clamp((d - 0.72) * 3.6, 0, 1); sh = (e * 0.62 - (1 - d) * 0.32 + (Math.abs(by) < 0.03 ? 0.07 : 0)) * fade * sk; gx += (bx * 1.3 + 0.12) * fade * sk * (1 - e * 1.6); gy += by * 1.1 * fade * sk; }
         }
+        { const m = grain[((y * 2) % 256) * 256 + ((x * 2) % 256)] * 0.6 + grain[((y >> 1) % 256) * 256 + ((x >> 1) % 256)] * 0.4 - 0.5; sh -= m * 0.13; } // lebendige Haut statt Plastik
         r *= 1 - sh; g *= 1 - sh; b *= 1 - sh;
         const l = 1 / Math.hypot(gx, gy, 1);
         nx += gx * l * sb; ny += gy * l * sb;
@@ -260,11 +268,14 @@ export function bakeFish(id, W, H) {
   }
   // Feines Relief aus Helligkeitsunterschieden
   const em = 40 * (W / 1024);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+  for (let y = 1; y < H - 1; y++) { if (y % 64 === 0) yield; for (let x = 1; x < W - 1; x++) {
     const i = y * W + x, o = i * 4;
     if (!col[o + 3] || nor[o + 3] < 128) continue;
     nor[o] = clamp(nor[o] - (lum[i + 1] - lum[i - 1]) * em, 0, 255);
     nor[o + 1] = clamp(nor[o + 1] - (lum[i + W] - lum[i - W]) * em, 0, 255);
-  }
+  } }
   return { col, nor };
 }
+/** In Häppchen malen (für den laufenden Betrieb): next() so oft aufrufen, bis done */
+export const startBake = (id, W, H) => paintSteps(id, W, H);
+export const bakeFish = (id, W, H) => { const g = paintSteps(id, W, H); let r; do r = g.next(); while (!r.done); return r.value; };

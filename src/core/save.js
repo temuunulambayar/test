@@ -1,8 +1,10 @@
 // Dauerhafter Spielstand (localStorage). Fällt still auf den Arbeitsspeicher zurück, wenn der Browser Speichern verbietet.
 import { CATALOG } from '../data/skins.js';
+import { FORMS } from '../data/creatures.js';
+import { levelOf, unlocked } from './unlock.js';
 const KEY = 'fishio.save';
 const fresh = () => ({
-  v: 1, coins: 200, xp: 0, name: 'Du', intro: 0, tut: 0, early: 0, rares: {},
+  v: 1, coins: 200, xp: 0, name: 'Du', intro: 0, tut: 0, early: 0, rares: {}, told: [],
   owned: { species: ['clown'], skins: ['none'], hats: ['none'], fins: ['none'], trails: ['none'], auras: ['none'] },
   eq: { species: 'clown', skins: 'none', hats: 'none', fins: 'none', trails: 'none', auras: 'none' },
   up: {}, stats: {}, daily: { date: '', ids: [], stats: {}, claimed: [] }, missions: {}, ach: {}, best: {}, chal: {}, seen: {}, mode: 'classic', gift: { last: '', day: 0, total: 0 },
@@ -15,11 +17,11 @@ export class Save {
   write() { try { this.store.setItem(KEY, JSON.stringify(this.d)); this.persistent = true; } catch { this.persistent = false; } }
   reset() { const s = this.d.set; this.d = fresh(); this.d.set = s; this.write(); }
   owns(cat, id) { return this.d.owned[cat].includes(id); }
-  buy(cat, id, price) { if (this.owns(cat, id) || this.d.coins < price) return false; this.d.coins -= price; this.d.owned[cat].push(id); this.write(); return true; }
-  equip(cat, id) { if (!this.owns(cat, id)) return false; this.d.eq[cat] = id; this.write(); return true; }
+  buy(cat, id, price) { if (this.owns(cat, id) || this.d.coins < price || !unlocked(this.d, CATALOG[cat]?.find((i) => i.id === id))) return false; this.d.coins -= price; this.d.owned[cat].push(id); this.write(); return true; }
+  /** Ausrüsten. Wer eine Fischart wählt, legt die Kreaturengestalt ab, sonst sähe man die Wahl nicht. */
+  equip(cat, id) { if (!this.owns(cat, id)) return false; this.d.eq[cat] = id; if (cat === 'species' && FORMS[this.d.eq.skins]) this.d.eq.skins = 'none'; this.write(); return true; }
   upgrade(id, price) { if (this.d.coins < price) return false; this.d.coins -= price; this.d.up[id] = (this.d.up[id] || 0) + 1; this.write(); return true; }
   /** Ausrüstung in der Form, die Simulation und Renderer erwarten */
-  loadout() { const e = this.d.eq; return { name: this.d.name, species: e.species, skin: CATALOG.skins.find((s) => s.id === e.skins)?.shader || 0, hat: e.hats, fin: e.fins, trail: e.trails, aura: e.auras, upgrades: this.d.up }; }
+  loadout() { const e = this.d.eq, k = CATALOG.skins.find((s) => s.id === e.skins); return { name: this.d.name, species: e.species, skin: k?.shader || 0, form: k?.form || null, hat: e.hats, fin: e.fins, trail: e.trails, aura: e.auras, upgrades: this.d.up }; }
 }
-/** Konto-Level aus Gesamt-XP */
-export function levelOf(xp) { let l = 1, need = 120, base = 0; while (xp >= base + need) { base += need; l++; need = Math.round(need * 1.16 + 40); } return { level: l, cur: xp - base, need }; }
+export { levelOf };
