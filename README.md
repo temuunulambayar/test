@@ -40,9 +40,17 @@ If you add analytics or an external API, update the Privacy page as well.
 
 ## Limits
 
-- Scores show closeness to a reference, not attractiveness. Most references come from MediaPipe's average-face mesh, which isn't a population study. Tolerances were chosen by hand.
+- Scores show closeness to a reference, not attractiveness. Front-view references are medians from Labeled Faces in the Wild (LFW), which is mostly news photos of men with lighter skin, so they don't represent everyone. Side-view references come from MediaPipe's average-face mesh with hand-chosen tolerances. Before commercial use, replace LFW with a licensed, balanced set.
 - Camera distance changes proportions and can't be detected.
 - Side views work best when the detector sees a turn of 60° or more. An exact 90° profile sometimes isn't detected.
+
+## Recalibrating
+
+`src/data/reference.json` holds only medians and spreads. To rebuild it from another photo set (one folder per person, needs Playwright):
+
+```bash
+node scripts/calibrate.mjs path/to/photos 5000
+```
 
 ## Models
 

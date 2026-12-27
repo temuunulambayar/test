@@ -129,7 +129,7 @@ export function analyze(input: AnalyzeInput): Report {
   const metrics: MetricResult[] = METRICS.map((m) => {
     const out = m.compute(ctx);
     const base = { id: m.id, category: m.category, view: m.view, segments: typeof m.segments === "function" ? m.segments(ctx) : m.segments };
-    const ref = REFERENCES[m.id] ?? null, tol = m.tol ?? null;
+    const { ref, tol } = REFERENCES[m.id];
     const none = (unavailable: string): MetricResult => ({ ...base, value: null, score: null, z: null, ref, tol, confidence: null, caveats: [], unavailable });
     if (typeof out !== "number") return none(out.unavailable);
     if (!Number.isFinite(out)) return none("This value couldn't be calculated from the detected landmarks.");

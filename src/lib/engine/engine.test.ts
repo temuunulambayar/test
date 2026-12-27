@@ -41,13 +41,17 @@ describe("geometry", () => {
 });
 
 describe("measurements", () => {
-  it("the average mesh measures as its own reference in every pose", () => {
+  it("gives the same values in every pose, and mesh-based references score 100 on the mesh itself", () => {
+    const flat = run(view({ yaw: 0, pitch: 0, roll: 0 }), view({ yaw: 90, pitch: 0, roll: 0 }));
     const r = run(view({ yaw: 12, pitch: -8, roll: 5 }), view({ yaw: -72, pitch: 4, roll: 3 }));
-    for (const m of r.metrics) {
-      const def = METRICS.find((d) => d.id === m.id)!;
-      if (def.source === "canonical") expect(m.value, m.id).toBeCloseTo(REFERENCES[m.id], 4);
-      if (m.score != null && m.id !== "upper-third") expect(m.score, m.id).toBeCloseTo(100, 3);
-    }
+    r.metrics.forEach((m, i) => {
+      if (m.value != null) expect(m.value, m.id).toBeCloseTo(flat.metrics[i].value!, 4);
+      if (REFERENCES[m.id].source === "mesh") expect(m.score, m.id).toBeCloseTo(100, 3);
+    });
+  });
+  it("every scored measurement has a usable reference", () => {
+    for (const m of METRICS) { const r = REFERENCES[m.id]; if (m.source !== "none") { expect(Number.isFinite(r.ref), m.id).toBe(true); expect(r.tol, m.id).toBeGreaterThan(0); } }
+    expect(METRICS.filter((m) => m.source === "measured" && m.view === "front").every((m) => REFERENCES[m.id].source === "photos")).toBe(true);
   });
   it("detects a known asymmetry on the correct region and ignores size", () => {
     const v = CANONICAL.vertices.map(([x, y, z]) => [x, x > 0 && y > 4 && y < 5.6 && Math.abs(x) < 6 ? y + 0.6 : y, z]);
@@ -57,8 +61,9 @@ describe("measurements", () => {
   });
   it("widening the eyes' spacing moves only the right metrics in the right direction", () => {
     const v = CANONICAL.vertices.map(([x, y, z]) => [Math.abs(x) < 5 && y > 1.8 && y < 3.6 && Math.abs(x) > 1.2 ? x + Math.sign(x) * 0.4 : x, y, z]);
-    const r = run(view({ yaw: 0, pitch: 0, roll: 0 }, v)); const z = (id: string) => r.metrics.find((m) => m.id === id)!.z!;
-    expect(z("eye-spacing")).toBeGreaterThan(1); expect(Math.abs(z("lip-ratio"))).toBeLessThan(0.01);
+    const pose = { yaw: 0, pitch: 0, roll: 0 }, before = run(view(pose)), after = run(view(pose, v));
+    const change = (id: string) => after.metrics.find((m) => m.id === id)!.z! - before.metrics.find((m) => m.id === id)!.z!;
+    expect(change("eye-spacing")).toBeGreaterThan(1); expect(Math.abs(change("lip-ratio"))).toBeLessThan(0.01);
   });
   it("never invents values: no profile, no hairline, open mouth", () => {
     const r = run(view({ yaw: 0, pitch: 0, roll: 0 }), null, { ...neutral, jawOpen: 0.5 });

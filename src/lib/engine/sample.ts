@@ -11,13 +11,14 @@ export const SAMPLE_VERTICES: number[][] = CANONICAL.vertices.map(([x, y, z]) =>
   const side = Math.sign(x), ax = Math.abs(x);
   let X = x, Y = y, Z = z;
   Y = Y < -2 ? -2 + (Y + 2) * 1.13 : Y;
-  X *= 1 - 0.1 * bump(y, -7, 3.4);
-  X += side * 0.34 * bump(ax, 6.6, 2) * bump(y, 0.5, 2.2);
-  X *= 1 + 0.2 * bump(y, -4.6, 1.2) * bump(ax, 0, 3.6);
-  X *= 1 - 0.13 * bump(y, -1.2, 1.3) * bump(ax, 0, 2.6);
+  X *= 1 + 0.01 * bump(y, -7, 3.4);
+  X += side * 0.12 * bump(ax, 6.6, 2) * bump(y, 0.5, 2.2);
+  X *= 1 + 0.22 * bump(y, -4.6, 1.2) * bump(ax, 0, 3.6);
+  X *= 1 + 0.17 * bump(y, -1.2, 1.3) * bump(ax, 0, 2.6);
   Y += 0.27 * bump(ax, 4.6, 0.9) * bump(y, 2.6, 0.5);
-  Y += 0.34 * bump(y, 5, 0.9) * bump(ax, 4, 2.2);
-  X -= side * 0.2 * bump(ax, 3.2, 2) * bump(y, 2.6, 1.1);
+  Y -= 0.2 * bump(y, 5, 0.9) * bump(ax, 4, 2.2);
+  X += side * 0.24 * bump(ax, 4.5, 0.9) * bump(y, 2.6, 0.9) - side * 0.12 * bump(ax, 1.9, 0.7) * bump(y, 2.6, 0.9);
+  Y += 0.14 * bump(ax, 3.2, 0.8) * (bump(y, 3.0, 0.2) - bump(y, 2.25, 0.2));
   Z += 0.75 * bump(y, -8, 1.8) * bump(ax, 0, 2.5);
   // Left side of the face: brow a touch higher, mouth corner a touch lower.
   if (x > 0) { Y += 0.3 * bump(y, 4.9, 0.8) - 0.22 * bump(y, -4.4, 0.7) * bump(ax, 2.5, 1); X += 0.24 * bump(y, -6, 2) * bump(ax, 5.5, 2); }

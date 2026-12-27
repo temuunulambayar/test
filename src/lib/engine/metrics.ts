@@ -1,3 +1,4 @@
+import calibrated from "@/data/reference.json";
 import { angle, dist, fitSimilarity, lineDistance, mean, mid } from "./geometry";
 import { CANONICAL, L, MIRROR, SYMMETRY_REGIONS } from "./landmarks";
 import type { CategoryId, Pt, Pt3, Segment, Unit, ViewId } from "./types";
@@ -21,10 +22,10 @@ export interface MetricDef {
   view: ViewId;
   name: string;
   unit: Unit;
-  /** "canonical": same calculation on the average-face mesh. "fixed": `ref` below. "none": described, never scored. */
-  source: "canonical" | "fixed" | "none";
+  /** "measured": median of real photos, or the average-face mesh where photos can't show it. "fixed": `ref` below. "none": described, never scored. */
+  source: "measured" | "fixed" | "none";
   ref?: number;
-  /** One tolerance step. Chosen by us, roughly one standard deviation of everyday variation. */
+  /** One tolerance step. Replaced by the measured spread when photo data exists. */
   tol?: number;
   /** Only values above the reference count as deviation. */
   oneSided?: boolean;
@@ -55,11 +56,11 @@ const tilt = (c: Ctx, s: "R" | "L") => {
 const irisD = (c: Ctx) => (d(c, 469, 471) + d(c, 470, 472) + d(c, 474, 476) + d(c, 475, 477)) / 4;
 const needProfile = { unavailable: "Needs a side-profile photo. Depth can't be measured from the front." };
 
-const STABLE = [33, 133, 362, 263, 168, 6, 4, 2, 129, 358, 61, 291, 0, 17, 152, 234, 454, 172, 397, 107, 336, 105, 334, 70, 300, 10, 123, 352, 149, 378, 54, 284];
+export const STABLE = [33, 133, 362, 263, 168, 6, 4, 2, 129, 358, 61, 291, 0, 17, 152, 234, 454, 172, 397, 107, 336, 105, 334, 70, 300, 10, 123, 352, 149, 378, 54, 284];
 
-/** RMS distance after best-fit alignment to the average mesh, % of face width. */
+/** RMS distance after best-fit alignment to the average layout, % of face width. */
 export function shapeDistance(c: Ctx) {
-  const ref = STABLE.map((i) => [CANONICAL.vertices[i][0], -CANONICAL.vertices[i][1]]);
+  const ref = calibrated.shape;
   const pts = STABLE.map((i) => c.p[i]);
   const f = fitSimilarity(ref, pts);
   return (100 * Math.sqrt(mean(ref.map((r, i) => dist(f(r), pts[i]) ** 2)))) / faceW(c);
@@ -91,15 +92,15 @@ const sym = (id: string, name: string, regionId: string, what: string, segments:
 export const METRICS: MetricDef[] = [
   // ── Harmony ───────────────────────────────────────────────
   {
-    id: "shape", category: "harmony", view: "front", name: "Overall proportional consistency", unit: "pct", source: "fixed", ref: 3, tol: 1.5, oneSided: true, weight: 1.5,
-    what: "How far the whole arrangement of features sits from the average-face mesh.",
-    how: "32 stable landmarks are aligned to the average mesh with a best-fit scale, shift and rotation. The value is the RMS distance left over, as a percentage of face width.",
+    id: "shape", category: "harmony", view: "front", name: "Overall proportional consistency", unit: "pct", source: "measured", tol: 0.6, oneSided: true, weight: 1.5,
+    what: "How far the whole arrangement of features sits from the average layout.",
+    how: "32 stable landmarks are aligned to the average of the reference photos with a best-fit scale, shift and rotation. The value is the RMS distance left over, as a percentage of face width.",
     limits: "Being further from an average is a description of individuality, not of quality.",
-    higher: "Your feature layout is more individual than the average mesh.", lower: "Your feature layout closely follows the average mesh.",
+    higher: "Your feature layout is more individual than most reference faces.", lower: "Your feature layout is close to the average of the reference faces.",
     sensitive: ["yaw", "pitch", "smile"], segments: [], compute: shapeDistance,
   },
   {
-    id: "length-width", category: "harmony", view: "front", name: "Face length to width", unit: "ratio", source: "canonical", tol: 0.07, proportion: true,
+    id: "length-width", category: "harmony", view: "front", name: "Face length to width", unit: "ratio", source: "measured", tol: 0.07, proportion: true,
     what: "Height of the face relative to its widest point.",
     how: "Vertical distance from the top of the face mesh to the chin, divided by the width between the outer cheek landmarks.",
     limits: "The mesh top sits on the upper forehead, not at the hairline, so this differs from tape-measure ratios.",
@@ -107,7 +108,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "pitch", "mouth"], segments: [[L.top, L.chin], [L.cheekR, L.cheekL]], compute: (c) => faceH(c) / faceW(c),
   },
   {
-    id: "fwhr", category: "harmony", view: "front", name: "Facial width to height (fWHR)", unit: "ratio", source: "canonical", tol: 0.14, proportion: true,
+    id: "fwhr", category: "harmony", view: "front", name: "Facial width to height (fWHR)", unit: "ratio", source: "measured", tol: 0.14, proportion: true,
     what: "Width of the face relative to the height of the midface.",
     how: "Width between the outer cheek landmarks, divided by the vertical distance from the brow line to the top of the upper lip.",
     limits: "Raised brows or a smile shift this value. It says nothing about personality, despite popular claims.",
@@ -125,7 +126,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (c.hairline == null ? { unavailable: c.hairlineReason } : c.hairline / y(c, L.glabella, L.subnasale)),
   },
   {
-    id: "lower-third", category: "harmony", view: "front", name: "Lower third to middle third", unit: "ratio", source: "canonical", tol: 0.1, proportion: true,
+    id: "lower-third", category: "harmony", view: "front", name: "Lower third to middle third", unit: "ratio", source: "measured", tol: 0.1, proportion: true,
     what: "Height from nose base to chin, compared with the height from brow to nose base.",
     how: "Vertical distance nose base to chin, divided by glabella to nose base.",
     limits: "Tilting the head changes this ratio. Tilt is corrected, but not perfectly.",
@@ -133,7 +134,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["pitch", "mouth", "brow"], segments: [[L.glabella, L.subnasale], [L.subnasale, L.chin]], compute: (c) => y(c, L.subnasale, L.chin) / y(c, L.glabella, L.subnasale),
   },
   {
-    id: "fifths", category: "harmony", view: "front", name: "Horizontal fifths", unit: "ratio", source: "canonical", tol: 0.1, proportion: true,
+    id: "fifths", category: "harmony", view: "front", name: "Horizontal fifths", unit: "ratio", source: "measured", tol: 0.1, proportion: true,
     what: "How much of the face's width one eye takes up. The drawing convention divides the face into five eye-widths.",
     how: "Average eye width × 5, divided by face width. A value of 1.0 would mean exactly five eye-widths.",
     limits: "Eye width is measured between lid corners, so squinting and make-up can shift it.",
@@ -142,7 +143,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (5 * eyeW(c)) / faceW(c),
   },
   {
-    id: "eye-line", category: "harmony", view: "front", name: "Eye line height", unit: "pct", source: "canonical", tol: 2.2,
+    id: "eye-line", category: "harmony", view: "front", name: "Eye line height", unit: "pct", source: "measured", tol: 2.2,
     what: "Where the eyes sit between the top of the face mesh and the chin.",
     how: "Vertical distance from the mesh top to the average eye-corner height, as a percentage of face height.",
     limits: "Very sensitive to head tilt.",
@@ -151,7 +152,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (100 * (mean([33, 133, 362, 263].map((i) => c.p[i][1])) - c.p[L.top][1])) / faceH(c),
   },
   {
-    id: "eye-mouth", category: "harmony", view: "front", name: "Eye–mouth triangle", unit: "ratio", source: "canonical", tol: 0.09,
+    id: "eye-mouth", category: "harmony", view: "front", name: "Eye–mouth triangle", unit: "ratio", source: "measured", tol: 0.09,
     what: "Balance between the vertical and horizontal spacing of the main features.",
     how: "Vertical distance from the eye line to the mouth line, divided by the distance between eye centres.",
     limits: "A smile raises the mouth corners and lowers the value.",
@@ -183,7 +184,7 @@ export const METRICS: MetricDef[] = [
   },
   // ── Structure ─────────────────────────────────────────────
   {
-    id: "jaw-width", category: "structure", view: "front", name: "Jaw to cheekbone width", unit: "ratio", source: "canonical", tol: 0.035,
+    id: "jaw-width", category: "structure", view: "front", name: "Jaw to cheekbone width", unit: "ratio", source: "measured", tol: 0.035,
     what: "How wide the lower jaw is compared with the widest part of the face.",
     how: "Width between the lower jaw-corner landmarks, divided by the width between the outer cheek landmarks.",
     limits: "Jaw landmarks follow the visible soft-tissue outline, not the bone. Beards and hair can hide it.",
@@ -191,7 +192,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "mouth"], segments: [[L.jawR, L.jawL], [L.cheekR, L.cheekL]], compute: (c) => x(c, L.jawR, L.jawL) / faceW(c),
   },
   {
-    id: "jaw-angle", category: "structure", view: "front", name: "Jaw contour angle", unit: "deg", source: "canonical", tol: 4.5,
+    id: "jaw-angle", category: "structure", view: "front", name: "Jaw contour angle", unit: "deg", source: "measured", tol: 4.5,
     what: "How sharply the outline turns from the side of the face toward the chin.",
     how: "Average of the angles at the left and right jaw-corner landmarks, between the lower ear area and the side of the chin.",
     limits: "This is the contour seen from the front. It isn't the clinical gonial angle, which needs an X-ray.",
@@ -200,7 +201,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (angle(c.p[132], c.p[172], c.p[149]) + angle(c.p[361], c.p[397], c.p[378])) / 2,
   },
   {
-    id: "chin-jaw", category: "structure", view: "front", name: "Chin to jaw width", unit: "ratio", source: "canonical", tol: 0.03,
+    id: "chin-jaw", category: "structure", view: "front", name: "Chin to jaw width", unit: "ratio", source: "measured", tol: 0.03,
     what: "Breadth of the chin relative to the jaw.",
     how: "Width between the outer chin landmarks, divided by the jaw-corner width.",
     limits: "The mesh smooths the chin outline, so narrow points and clefts are under-represented.",
@@ -208,7 +209,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "mouth"], segments: [[L.chinR, L.chinL], [L.jawR, L.jawL]], compute: (c) => x(c, L.chinR, L.chinL) / x(c, L.jawR, L.jawL),
   },
   {
-    id: "cheek-temple", category: "structure", view: "front", name: "Cheekbone to temple width", unit: "ratio", source: "canonical", tol: 0.055,
+    id: "cheek-temple", category: "structure", view: "front", name: "Cheekbone to temple width", unit: "ratio", source: "measured", tol: 0.055,
     what: "How far the cheekbones extend beyond the temples, seen from the front.",
     how: "Width between the outer cheek landmarks, divided by the width between the upper temple landmarks.",
     limits: "Shows width only. Forward cheekbone projection can't be measured from a front photo.",
@@ -216,7 +217,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw"], segments: [[L.cheekR, L.cheekL], [L.templeR, L.templeL]], compute: (c) => faceW(c) / x(c, L.templeR, L.templeL),
   },
   {
-    id: "lower-face", category: "structure", view: "front", name: "Lower face height", unit: "pct", source: "canonical", tol: 2, proportion: true,
+    id: "lower-face", category: "structure", view: "front", name: "Lower face height", unit: "pct", source: "measured", tol: 2, proportion: true,
     what: "Share of the face taken up by the area below the nose.",
     how: "Vertical distance from nose base to chin, as a percentage of face height.",
     limits: "An open mouth lengthens this.",
@@ -224,7 +225,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["pitch", "mouth"], segments: [[L.subnasale, L.chin], [L.top, L.chin]], compute: (c) => (100 * y(c, L.subnasale, L.chin)) / faceH(c),
   },
   {
-    id: "chin-projection", category: "structure", view: "profile", name: "Chin projection", unit: "pct", source: "canonical", tol: 4,
+    id: "chin-projection", category: "structure", view: "profile", name: "Chin projection", unit: "pct", source: "measured", tol: 4,
     what: "How far the chin sits in front of or behind the base of the nose, in side view.",
     how: "Horizontal distance from the nose base to the front of the chin, as a percentage of nasion-to-chin height. Negative means behind.",
     limits: "Depends on the head being level. Beards hide the true outline.",
@@ -233,7 +234,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (c.s ? (100 * (c.s(L.pogonion)[0] - c.s(L.subnasale)[0])) / Math.abs(c.s(L.chin)[1] - c.s(L.nasion)[1]) : needProfile),
   },
   {
-    id: "convexity", category: "structure", view: "profile", name: "Facial convexity", unit: "deg", source: "canonical", tol: 5,
+    id: "convexity", category: "structure", view: "profile", name: "Facial convexity", unit: "deg", source: "measured", tol: 5,
     what: "How curved the profile is from forehead to chin.",
     how: "Angle at the nose base between the glabella and the front of the chin. 180° would be a straight profile.",
     limits: "Measured on skin, not bone.",
@@ -243,7 +244,7 @@ export const METRICS: MetricDef[] = [
   },
   // ── Eyes ──────────────────────────────────────────────────
   {
-    id: "eye-spacing", category: "eyes", view: "front", name: "Eye spacing", unit: "ratio", source: "canonical", tol: 0.16,
+    id: "eye-spacing", category: "eyes", view: "front", name: "Eye spacing", unit: "ratio", source: "measured", tol: 0.16,
     what: "Gap between the eyes compared with the width of one eye.",
     how: "Distance between the inner eye corners, divided by average eye width.",
     limits: "Skin folds at the inner corner shift the landmark, so this varies naturally between populations.",
@@ -251,7 +252,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "lids"], segments: [[133, 362], [33, 133], [362, 263]], compute: (c) => d(c, 133, 362) / eyeW(c),
   },
   {
-    id: "eye-width", category: "eyes", view: "front", name: "Eye width to face width", unit: "pct", source: "canonical", tol: 2,
+    id: "eye-width", category: "eyes", view: "front", name: "Eye width to face width", unit: "pct", source: "measured", tol: 2,
     what: "Size of the eyes relative to the face.",
     how: "Average distance between inner and outer eye corners, as a percentage of face width.",
     limits: "Squinting or a strong smile narrows the visible eye.",
@@ -259,7 +260,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "lids"], segments: [[33, 133], [362, 263], [L.cheekR, L.cheekL]], compute: (c) => (100 * eyeW(c)) / faceW(c),
   },
   {
-    id: "eye-shape", category: "eyes", view: "front", name: "Eye opening", unit: "ratio", source: "canonical", tol: 0.06,
+    id: "eye-shape", category: "eyes", view: "front", name: "Eye opening", unit: "ratio", source: "measured", tol: 0.06,
     what: "Rounder or more elongated eye shape.",
     how: "Lid opening height divided by eye width, averaged over both eyes.",
     limits: "Changes from moment to moment with light, tiredness and expression.",
@@ -267,7 +268,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["pitch", "lids", "smile"], segments: [[159, 145], [33, 133], [386, 374], [362, 263]], compute: (c) => (aperture(c, "R") + aperture(c, "L")) / 2,
   },
   {
-    id: "canthal-tilt", category: "eyes", view: "front", name: "Eye corner tilt", unit: "deg", source: "canonical", tol: 2.8,
+    id: "canthal-tilt", category: "eyes", view: "front", name: "Eye corner tilt", unit: "deg", source: "measured", tol: 2.8,
     what: "Whether the outer eye corners sit higher or lower than the inner corners.",
     how: "Angle of the line from inner to outer corner, averaged over both eyes. Positive means the outer corner is higher.",
     limits: "A few degrees of head tilt can reverse the sign.",
@@ -275,7 +276,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["pitch", "yaw", "lids"], segments: [[133, 33], [362, 263]], compute: (c) => (tilt(c, "R") + tilt(c, "L")) / 2,
   },
   {
-    id: "brow-height", category: "eyes", view: "front", name: "Brow to eye distance", unit: "ratio", source: "canonical", tol: 0.16,
+    id: "brow-height", category: "eyes", view: "front", name: "Brow to eye distance", unit: "ratio", source: "measured", tol: 0.16,
     what: "How high the eyebrows sit above the eyes.",
     how: "Distance from the brow's upper peak to the upper lid, divided by eye width, averaged over both sides.",
     limits: "Grooming, make-up and raised brows all move this.",
@@ -308,7 +309,7 @@ export const METRICS: MetricDef[] = [
   },
   // ── Nose ──────────────────────────────────────────────────
   {
-    id: "nose-width", category: "nose", view: "front", name: "Nose width to eye gap", unit: "ratio", source: "canonical", tol: 0.22,
+    id: "nose-width", category: "nose", view: "front", name: "Nose width to eye gap", unit: "ratio", source: "measured", tol: 0.22,
     what: "Nose width compared with the distance between the inner eye corners.",
     how: "Width between the outer nostril landmarks, divided by inner eye-corner distance.",
     limits: "A smile widens the nostrils. Short camera distance enlarges the nose.",
@@ -316,7 +317,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "smile"], segments: [[129, 358], [133, 362]], compute: (c) => x(c, 129, 358) / x(c, 133, 362),
   },
   {
-    id: "nose-face", category: "nose", view: "front", name: "Nose width to face width", unit: "pct", source: "canonical", tol: 4.5,
+    id: "nose-face", category: "nose", view: "front", name: "Nose width to face width", unit: "pct", source: "measured", tol: 4.5,
     what: "Share of face width taken up by the nose.",
     how: "Width between the outer nostril landmarks, as a percentage of face width.",
     limits: "Selfies taken at arm's length can enlarge the nose noticeably.",
@@ -324,7 +325,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["yaw", "smile"], segments: [[129, 358], [L.cheekR, L.cheekL]], compute: (c) => (100 * x(c, 129, 358)) / faceW(c),
   },
   {
-    id: "nose-length", category: "nose", view: "front", name: "Nose length to face height", unit: "pct", source: "canonical", tol: 1.8,
+    id: "nose-length", category: "nose", view: "front", name: "Nose length to face height", unit: "pct", source: "measured", tol: 1.8,
     what: "Share of face height taken up by the nose.",
     how: "Vertical distance from nasion to nose base, as a percentage of face height.",
     limits: "Looking up shortens the nose and looking down lengthens it.",
@@ -341,7 +342,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (100 * Math.abs(c.p[4][0] - mean([33, 133, 362, 263, 234, 454, 61, 291].map((i) => c.p[i][0])))) / faceW(c),
   },
   {
-    id: "nasofrontal", category: "nose", view: "profile", name: "Nose bridge angle", unit: "deg", source: "canonical", tol: 7,
+    id: "nasofrontal", category: "nose", view: "profile", name: "Nose bridge angle", unit: "deg", source: "measured", tol: 7,
     what: "Angle between forehead and nose bridge in side view.",
     how: "Angle at the nasion between the glabella and the nose tip.",
     limits: "The mesh smooths bumps and dips along the bridge, so those aren't captured.",
@@ -349,7 +350,7 @@ export const METRICS: MetricDef[] = [
     sensitive: [], segments: [[9, 168], [168, 4]], compute: (c) => (c.s ? angle(c.s(9), c.s(168), c.s(4)) : needProfile),
   },
   {
-    id: "nose-projection", category: "nose", view: "profile", name: "Nose projection", unit: "ratio", source: "canonical", tol: 0.05,
+    id: "nose-projection", category: "nose", view: "profile", name: "Nose projection", unit: "ratio", source: "measured", tol: 0.05,
     what: "How far the tip stands out from the face.",
     how: "Distance of the nose tip from the nasion–nose base line, divided by nasion-to-tip length.",
     limits: "Similar in idea to the Goode ratio, but not identical, because the alar crease isn't visible to the mesh.",
@@ -358,7 +359,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => (c.s ? Math.abs(lineDistance(c.s(4), c.s(168), c.s(2))) / dist(c.s(168), c.s(4)) : needProfile),
   },
   {
-    id: "nose-chin", category: "nose", view: "profile", name: "Nose to chin line", unit: "deg", source: "canonical", tol: 4,
+    id: "nose-chin", category: "nose", view: "profile", name: "Nose to chin line", unit: "deg", source: "measured", tol: 4,
     what: "Slope of the line from nose tip to chin, relating the projection of both.",
     how: "Angle between the nose tip–chin line and the vertical, after head pose correction.",
     limits: "Depends on both nose and chin, so read it together with their own values.",
@@ -368,7 +369,7 @@ export const METRICS: MetricDef[] = [
   },
   // ── Lips & lower face ─────────────────────────────────────
   {
-    id: "lip-ratio", category: "lips", view: "front", name: "Lower to upper lip height", unit: "ratio", source: "canonical", tol: 0.45,
+    id: "lip-ratio", category: "lips", view: "front", name: "Lower to upper lip height", unit: "ratio", source: "measured", tol: 0.45,
     what: "Fullness of the lower lip compared with the upper lip.",
     how: "Lower lip height divided by upper lip height, both measured on the midline.",
     limits: "Smiling thins both lips unevenly. Lip liner moves the landmark.",
@@ -376,7 +377,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["smile", "mouth", "pitch"], segments: [[0, 13], [14, 17]], compute: (c) => d(c, 14, 17) / d(c, 0, 13),
   },
   {
-    id: "mouth-width", category: "lips", view: "front", name: "Mouth width to face width", unit: "pct", source: "canonical", tol: 5,
+    id: "mouth-width", category: "lips", view: "front", name: "Mouth width to face width", unit: "pct", source: "measured", tol: 5,
     what: "Share of face width taken up by the mouth.",
     how: "Distance between mouth corners, as a percentage of face width.",
     limits: "A smile widens the mouth by a quarter or more.",
@@ -384,7 +385,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["smile", "yaw", "mouth"], segments: [[61, 291], [L.cheekR, L.cheekL]], compute: (c) => (100 * d(c, 61, 291)) / faceW(c),
   },
   {
-    id: "mouth-nose", category: "lips", view: "front", name: "Mouth width to nose width", unit: "ratio", source: "canonical", tol: 0.15,
+    id: "mouth-nose", category: "lips", view: "front", name: "Mouth width to nose width", unit: "ratio", source: "measured", tol: 0.15,
     what: "Mouth and nose width compared.",
     how: "Distance between mouth corners, divided by outer nostril width.",
     limits: "Both widths change with a smile.",
@@ -392,7 +393,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["smile", "mouth"], segments: [[61, 291], [129, 358]], compute: (c) => d(c, 61, 291) / x(c, 129, 358),
   },
   {
-    id: "mouth-position", category: "lips", view: "front", name: "Mouth position", unit: "pct", source: "canonical", tol: 3,
+    id: "mouth-position", category: "lips", view: "front", name: "Mouth position", unit: "pct", source: "measured", tol: 3,
     what: "Where the mouth sits between nose base and chin.",
     how: "Distance from nose base to the line between the lips, as a percentage of nose base to chin.",
     limits: "Head tilt and expression both shift it.",
@@ -400,7 +401,7 @@ export const METRICS: MetricDef[] = [
     sensitive: ["pitch", "smile", "mouth"], segments: [[2, 13], [2, 152]], compute: (c) => (100 * ((c.p[13][1] + c.p[14][1]) / 2 - c.p[2][1])) / y(c, 2, 152),
   },
   {
-    id: "chin-height", category: "lips", view: "front", name: "Chin height", unit: "pct", source: "canonical", tol: 5,
+    id: "chin-height", category: "lips", view: "front", name: "Chin height", unit: "pct", source: "measured", tol: 5,
     what: "Share of the lower face taken up by the chin.",
     how: "Vertical distance from the bottom of the lower lip to the chin, as a percentage of nose base to chin.",
     limits: "Beards hide the lower edge of the chin.",
@@ -417,7 +418,7 @@ export const METRICS: MetricDef[] = [
     compute: (c) => { const r = d(c, 61, 0), l = d(c, 291, 0); return (200 * Math.abs(r - l)) / (r + l); },
   },
   {
-    id: "lip-line", category: "lips", view: "profile", name: "Lower lip to nose–chin line", unit: "pct", source: "canonical", tol: 2,
+    id: "lip-line", category: "lips", view: "profile", name: "Lower lip to nose–chin line", unit: "pct", source: "measured", tol: 2,
     what: "How far the lower lip sits behind the line from nose tip to chin.",
     how: "Distance of the lower lip from the nose tip–chin line, as a percentage of nasion-to-chin height. Negative means behind the line.",
     limits: "Comfortable, closed lips are needed for a meaningful value.",
@@ -444,16 +445,21 @@ export function canonicalPoints(vertices: number[][] = CANONICAL.vertices): Pt3[
   return p;
 }
 
-export const REFERENCES: Record<string, number> = (() => {
+const PHOTO = calibrated.metrics as Record<string, { ref: number; tol: number } | undefined>;
+export const REFERENCE_PEOPLE = calibrated.people;
+
+export type RefSource = "photos" | "mesh" | "fixed" | "none";
+/** Reference, tolerance and origin of every measurement. */
+export const REFERENCES: Record<string, { ref: number | null; tol: number | null; source: RefSource }> = (() => {
   const p = canonicalPoints();
   const s = (i: number): Pt => [p[i][2] - p[168][2], p[i][1] - p[168][1]];
   const ctx: Ctx = { p, hairline: null, hairlinePoint: null, hairlineReason: "", s };
-  const out: Record<string, number> = {};
-  for (const m of METRICS) {
-    if (m.source === "fixed") out[m.id] = m.ref!;
-    if (m.source === "canonical") out[m.id] = m.compute(ctx) as number;
-  }
-  return out;
+  return Object.fromEntries(METRICS.map((m) => {
+    if (m.source === "none") return [m.id, { ref: null, tol: null, source: "none" }];
+    if (m.source === "fixed") return [m.id, { ref: m.ref!, tol: m.tol!, source: "fixed" }];
+    const c = PHOTO[m.id];
+    return [m.id, c ? { ...c, source: "photos" } : { ref: m.compute(ctx) as number, tol: m.tol!, source: "mesh" }];
+  }));
 })();
 
 export const METRIC: Record<string, MetricDef> = Object.fromEntries(METRICS.map((m) => [m.id, m]));
