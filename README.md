@@ -1,1 +1,49 @@
-# test
+# FACEFRAME AI
+
+Facial analysis that runs entirely in the browser. It detects 478 landmarks, takes 44 documented measurements, and shows them on the photo, in a dashboard and in a PDF.
+
+## Run it
+
+Needs Node 20 or newer.
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm run build && npm start
+```
+
+| Check | Command |
+| --- | --- |
+| Types | `npm run typecheck` |
+| Engine tests | `npm test` |
+| End-to-end (needs Playwright, and `npm start` running) | `npm run test:e2e` |
+
+## How it works
+
+| Part | Where |
+| --- | --- |
+| Detection pipeline: decode, landmarks, crop, segmentation | `src/lib/engine/detect.ts` |
+| Measurement definitions, also used for the Methodology page | `src/lib/engine/metrics.ts` |
+| Scoring, confidence, hairline, photo quality | `src/lib/engine/analyze.ts` |
+| Light, sharpness and skin statistics | `src/lib/engine/image-stats.ts` |
+| Recommendation rules | `src/lib/engine/recommendations.ts` |
+| Computer-generated sample face | `src/lib/engine/sample.ts`, `src/lib/face-gl.ts` |
+| Report history (IndexedDB) | `src/lib/db.ts` |
+
+`analyze()` is a pure function, so the same input always gives the same report. To add a measurement, add one entry to `METRICS`. It then appears in the dashboard, PDF, CSV and Methodology page.
+
+## Privacy
+
+There is no backend. Photos never leave the device. `next.config.ts` sets a content security policy with `connect-src 'self'`, and `layout.tsx` repeats that rule as a meta tag. **Don't remove it:** `@mediapipe/tasks-vision` tries to send usage logs to `odml.pa.googleapis.com`, and this rule is what stops it. The blocked attempt shows up as a browser console message, which is expected.
+
+If you add analytics or an external API, update the Privacy page as well.
+
+## Limits
+
+- Scores show closeness to a reference, not attractiveness. Most references come from MediaPipe's average-face mesh, which isn't a population study. Tolerances were chosen by hand.
+- Camera distance changes proportions and can't be detected.
+- Side views work best when the detector sees a turn of 60° or more. An exact 90° profile sometimes isn't detected.
+
+## Models
+
+`public/models` holds two MediaPipe models from Google: Face Landmarker (float16, v1) and Selfie Multiclass Segmentation (256×256, float32, v1). The mesh in `src/data/canonical-face.json` is derived from MediaPipe's `canonical_face_model.obj`. MediaPipe is licensed under Apache 2.0. Check the model cards before commercial use.

@@ -1,0 +1,3 @@
+import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
+import { ButtonLink } from "@/components/ui";
+export default function NotFound() { return <><SiteHeader /><main className="wrap grid min-h-[80dvh] content-center justify-items-center pt-24 text-center"><p className="num text-7xl text-dim">404</p><h1 className="mt-4 text-3xl font-semibold">This page doesn&rsquo;t exist</h1><p className="mt-3 text-mute">The link may be old or mistyped.</p><div className="mt-7 flex gap-3"><ButtonLink href="/" look="primary">Go to the start page</ButtonLink><ButtonLink href="/dashboard">Open dashboard</ButtonLink></div></main><SiteFooter /></>; }

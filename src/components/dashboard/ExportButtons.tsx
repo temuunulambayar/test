@@ -1,0 +1,18 @@
+"use client";
+import { Download, LoaderCircle, Printer } from "lucide-react";
+import { useState } from "react";
+import { Button, ButtonLink } from "@/components/ui";
+import { useApp } from "@/lib/store";
+
+export function ExportButtons() {
+  const { report, front, profile } = useApp(); const [state, set] = useState<"idle" | "busy" | "error">("idle");
+  if (!report || !front) return null;
+  const go = async () => { set("busy"); try { const { downloadPdf } = await import("@/lib/pdf"); await downloadPdf(report, front, profile); set("idle"); } catch (e) { console.error(e); set("error"); } };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button onClick={go} disabled={state === "busy"}>{state === "busy" ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}{state === "busy" ? "Building PDF" : "Download PDF"}</Button>
+      <ButtonLink href="/report"><Printer className="size-4" />Print view</ButtonLink>
+      {state === "error" && <p role="alert" className="w-full text-sm text-bad">The PDF couldn&rsquo;t be created. Try the print view instead.</p>}
+    </div>
+  );
+}

@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #08090c;
+  --color-panel: #111318;
+  --color-raise: #181b22;
+  --color-line: #22262f;
+  --color-line-2: #333947;
+  --color-fg: #f3f5f9;
+  --color-mute: #9ba3b4;
+  --color-dim: #747d8f;
+  --color-accent: #5b82ff;
+  --color-accent-2: #9db4ff;
+  --color-warm: #d9822b;
+  --color-warm-2: #f0b06a;
+  --color-bad: #ff7a7a;
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --radius-card: 16px;
+}
+
+@layer base {
+  html { background: var(--color-ink); color: var(--color-fg); color-scheme: dark; scroll-behavior: smooth; }
+  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  h1, h2, h3 { letter-spacing: -0.022em; text-wrap: balance; }
+  p { text-wrap: pretty; }
+  button, summary, label[for], select { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-accent-2); outline-offset: 3px; border-radius: 6px; }
+  ::selection { background: rgb(91 130 255 / 0.35); }
+}
+
+@utility card { background: var(--color-panel); border: 1px solid var(--color-line); border-radius: var(--radius-card); }
+@utility num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+@utility wrap { width: 100%; max-width: 1240px; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 2rem); }
+@utility no-bar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+
+/* Corner brackets: the FACEFRAME motif. Used only around a face. */
+.frame { position: relative; }
+.frame::before, .frame::after { content: ""; position: absolute; inset: 14px; pointer-events: none; z-index: 5;
+  --c: rgb(243 245 249 / 0.55); --s: 20px;
+  background:
+    linear-gradient(var(--c) 0 0) 0 0 / var(--s) 1px, linear-gradient(var(--c) 0 0) 0 0 / 1px var(--s),
+    linear-gradient(var(--c) 0 0) 100% 0 / var(--s) 1px, linear-gradient(var(--c) 0 0) 100% 0 / 1px var(--s),
+    linear-gradient(var(--c) 0 0) 0 100% / var(--s) 1px, linear-gradient(var(--c) 0 0) 0 100% / 1px var(--s),
+    linear-gradient(var(--c) 0 0) 100% 100% / var(--s) 1px, linear-gradient(var(--c) 0 0) 100% 100% / 1px var(--s);
+  background-repeat: no-repeat; }
+.frame::after { display: none; }
+
+.skeleton { background: linear-gradient(100deg, var(--color-panel) 30%, var(--color-raise) 50%, var(--color-panel) 70%); background-size: 200% 100%; animation: sk 1.4s linear infinite; }
+@keyframes sk { to { background-position: -200% 0; } }
+@keyframes scan { 0% { top: 4%; } 50% { top: 94%; } 100% { top: 4%; } }
+.recharts-surface:focus, .recharts-wrapper *:focus { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+@media print {
+  html, body { background: #fff !important; color: #111 !important; color-scheme: light; }
+  .no-print { display: none !important; }
+  @page { size: A4; margin: 14mm; }
+}
