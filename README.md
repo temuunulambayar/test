@@ -53,10 +53,17 @@ Handys spielen bevorzugt im Querformat, Hochformat bleibt möglich.
 
 Beides lässt sich in den Einstellungen getrennt abschalten. „Weniger Effekte“ beruhigt Menüs, Partikel und Bildschirmwackeln; die Systemeinstellung für reduzierte Bewegung wird ebenfalls beachtet. Vibration braucht einen Browser mit `navigator.vibrate` (Android). Safari auf dem iPhone bietet das Webseiten nicht an, dort ist der Schalter entsprechend beschriftet.
 
+## Als App
+
+`docs/` ist die installierbare Fassung mit Symbol, Startbildern, Vollbild und Offline-Modus. Auf GitHub unter **Settings → Pages** den Branch und den Ordner `/docs` wählen. Dann die Adresse auf dem Handy öffnen: iPhone (Safari) Teilen → „Zum Home-Bildschirm“, Android (Chrome) Menü → „App installieren“.
+
+Die Vorlagen liegen in `app/`, `npm run build` setzt sie zusammen. `node tools/appart.cjs` malt Symbol und Startbilder neu. Nach einer Änderung lädt die App die neue Fassung im Hintergrund und zeigt sie ab dem nächsten Start.
+
 ## Entwickeln
 
 - `npm test`: Simulation, Bosse, Modi, Challenges, Spielstand, Tagesbelohnung, Täter-Erfassung, Vibration, Musik
 - `node tests/e2e.cjs desktop` (auch `phone`, `landscape`): bedient das echte Spiel im Browser. Ein zweites und drittes Argument wählen Bildordner und Teil (`shop`, `sammlung`, `runde`, `modi`). Braucht Playwright und ein laufendes `npm start`
-- `npm run build`: erzeugt `dist/fish-io.html`
+- `node tests/app.cjs`: prüft die App-Fassung (installierbar, offline spielbar, Aktualisierung)
+- `npm run build`: erzeugt `dist/fish-io.html` und die App-Fassung in `docs/`
 
 Schriften: Kanit und Nunito, beide SIL Open Font License (`assets/OFL-*.txt`).

@@ -4591,7 +4591,7 @@ class UI {
   /** Handy: ins Vollbild und Querformat wechseln; klappt das nicht, freundlich ums Drehen bitten. */
   async launch(...a) {
     const go = () => this.dive(() => this.g.start(...a)); if (!this.g.input.isTouch) return go();
-    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); await new Promise((r) => setTimeout(r, 250)); } catch { /* iPhone und eingebettete Seiten erlauben das nicht */ }
+    try { if (!document.fullscreenElement && !matchMedia('(display-mode: fullscreen)').matches) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); await new Promise((r) => setTimeout(r, 250)); } catch { /* iPhone und eingebettete Seiten erlauben das nicht */ }
     if (this.view === 'hud') return; if (innerWidth > innerHeight || this.upright) return go();
     const v = document.createElement('div'); v.className = 'veil turn'; v.innerHTML = `${bubbles(8, 4)}<div class="dlg"><div class="phone"><i></i></div><h1>Dreh dein Handy</h1><p>Quer siehst du mehr vom Ozean und steuerst mit beiden Daumen.</p><div class="acts"><button class="btn wide" data-a="stayUp">Hochkant spielen</button></div></div>`; this.r.append(v); this.pending = a;
     const on = () => { if (!v.isConnected) return removeEventListener('resize', on); if (innerWidth > innerHeight) { removeEventListener('resize', on); setTimeout(() => this.pending && this.go(), 250); } }; addEventListener('resize', on);
