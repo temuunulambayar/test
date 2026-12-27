@@ -55,3 +55,9 @@ node scripts/calibrate.mjs path/to/photos 5000
 ## Models
 
 `public/models` holds two MediaPipe models from Google: Face Landmarker (float16, v1) and Selfie Multiclass Segmentation (256×256, float32, v1). The mesh in `src/data/canonical-face.json` is derived from MediaPipe's `canonical_face_model.obj`. MediaPipe is licensed under Apache 2.0. Check the model cards before commercial use.
+
+## Languages
+
+The app is available in German and English. The browser language decides on the first visit, and the DE/EN switch in the header or in Settings changes it at any time. The choice is stored in local storage.
+
+English source text is the key: write `t("English text")` in client components (with `useLang()` so they update) or `<T>English text</T>` in server components, and add the German text to `src/lib/de.ts`. `{}` in a key stands for an inserted value. Reports are stored in English and translated when shown, so saved reports switch language too. The unit tests and the end-to-end tests fail if a translation is missing.

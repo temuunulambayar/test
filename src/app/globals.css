@@ -46,6 +46,8 @@
   background-repeat: no-repeat; }
 .frame::after { display: none; }
 
+.lang-pending body { visibility: hidden; }
+
 .skeleton { background: linear-gradient(100deg, var(--color-panel) 30%, var(--color-raise) 50%, var(--color-panel) 70%); background-size: 200% 100%; animation: sk 1.4s linear infinite; }
 @keyframes sk { to { background-position: -200% 0; } }
 @keyframes scan { 0% { top: 4%; } 50% { top: 94%; } 100% { top: 4%; } }

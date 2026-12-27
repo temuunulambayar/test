@@ -1,4 +1,5 @@
 "use client";
+import { t } from "@/lib/i18n";
 import { animate, motion, useInView, useReducedMotion } from "framer-motion";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -61,7 +62,7 @@ export function Ring({ score, size: px = 96, stroke = 6, big }: { score: number 
             initial={{ strokeDashoffset: c }} whileInView={{ strokeDashoffset: c * (1 - score / 100) }} viewport={{ once: true }} transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }} />
         )}
       </svg>
-      <span className={cx("num absolute inset-0 grid place-items-center font-medium", big ? "text-5xl" : px > 70 ? "text-2xl" : "text-sm")}>{score == null ? <span className="text-dim" aria-label="Unavailable">–</span> : <Counter value={score} />}</span>
+      <span className={cx("num absolute inset-0 grid place-items-center font-medium", big ? "text-5xl" : px > 70 ? "text-2xl" : "text-sm")}>{score == null ? <span className="text-dim" aria-label={t("Unavailable")}>–</span> : <Counter value={score} />}</span>
     </div>
   );
 }
@@ -74,7 +75,7 @@ export function RangeGauge({ m, compact }: { m: MetricResult; compact?: boolean 
   const at = (z: number) => `${(100 * (Math.min(hi, Math.max(lo, z)) - lo)) / (hi - lo)}%`;
   const off = m.z > hi || m.z < lo;
   return (
-    <div className="w-full" role="img" aria-label={`${def.name}: ${fmt(m.value, def.unit)}, reference ${fmt(m.ref, def.unit)}`}>
+    <div className="w-full" role="img" aria-label={`${t(def.name)}: ${fmt(m.value, def.unit)}, ${t("Reference")} ${fmt(m.ref, def.unit)}`}>
       <div className="relative h-5">
         <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-line-2" />
         <div className="absolute top-1/2 h-2 -translate-y-1/2 rounded-sm bg-accent/25" style={{ left: at(def.oneSided ? lo : -0.5), right: `calc(100% - ${at(0.5)})` }} />
@@ -83,8 +84,8 @@ export function RangeGauge({ m, compact }: { m: MetricResult; compact?: boolean 
       {!compact && (
         <div className="relative mt-0.5 h-4 text-[11px] text-dim">
           <span className="num absolute -translate-x-1/2" style={{ left: at(0) }}>{def.oneSided ? `≤ ${fmt(m.ref, def.unit)}` : fmt(m.ref, def.unit)}</span>
-          {!def.oneSided && <><span className="absolute left-0">lower</span><span className="absolute right-0">higher</span></>}
-          {def.oneSided && <span className="absolute right-0">more</span>}
+          {!def.oneSided && <><span className="absolute left-0">{t("lower")}</span><span className="absolute right-0">{t("higher")}</span></>}
+          {def.oneSided && <span className="absolute right-0">{t("more")}</span>}
         </div>
       )}
     </div>

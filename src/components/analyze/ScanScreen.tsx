@@ -1,4 +1,5 @@
 "use client";
+import { t } from "@/lib/i18n";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check } from "lucide-react";
 import { useMemo } from "react";
@@ -19,7 +20,7 @@ export function ScanScreen({ stage, preview, found, done }: { stage: StageId; pr
       <div className="frame relative mx-auto w-full max-w-md overflow-hidden rounded-2xl border border-line bg-panel" style={{ aspectRatio: v ? `${v.width}/${v.height}` : "4/5" }}>
         <AnimatePresence>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <motion.img key={found?.image ?? preview} src={found?.image ?? preview} alt="Photo being analysed" className="absolute inset-0 size-full object-cover" initial={{ opacity: 0 }} animate={{ opacity: found ? 0.8 : 0.55 }} exit={{ opacity: 0 }} transition={{ duration: 0.5 }} />
+          <motion.img key={found?.image ?? preview} src={found?.image ?? preview} alt={t("Photo being analysed")} className="absolute inset-0 size-full object-cover" initial={{ opacity: 0 }} animate={{ opacity: found ? 0.8 : 0.55 }} exit={{ opacity: 0 }} transition={{ duration: 0.5 }} />
         </AnimatePresence>
         {v && p && (
           <svg viewBox={`0 0 ${v.width} ${v.height}`} className="absolute inset-0 size-full" aria-hidden>
@@ -32,13 +33,13 @@ export function ScanScreen({ stage, preview, found, done }: { stage: StageId; pr
       </div>
       <div>
         <p className="num text-7xl leading-none font-medium tracking-tighter">{pct}<span className="text-3xl text-dim">%</span></p>
-        <div className="mt-6 h-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Analysis progress"><motion.div className="h-full bg-accent" animate={{ width: `${pct}%` }} transition={{ duration: 0.4 }} /></div>
+        <div className="mt-6 h-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("Analysis progress")}><motion.div className="h-full bg-accent" animate={{ width: `${pct}%` }} transition={{ duration: 0.4 }} /></div>
         <ol className="mt-8 space-y-4">
           {STAGES.map((s, k) => {
             const past = done || k < i, now = !done && k === i;
             return (
               <li key={s.id} className={cx("flex items-center gap-3.5 transition-colors duration-300", past ? "text-mute" : now ? "text-fg" : "text-dim/70")}>
-                <span className={cx("grid size-6 place-items-center rounded-full border", past ? "border-accent/50 bg-accent/15 text-accent-2" : now ? "border-accent" : "border-line")}>{past ? <Check className="size-3.5" /> : now && <span className="size-2 animate-pulse rounded-full bg-accent" />}</span>{s.label}
+                <span className={cx("grid size-6 place-items-center rounded-full border", past ? "border-accent/50 bg-accent/15 text-accent-2" : now ? "border-accent" : "border-line")}>{past ? <Check className="size-3.5" /> : now && <span className="size-2 animate-pulse rounded-full bg-accent" />}</span>{t(s.label)}
               </li>
             );
           })}

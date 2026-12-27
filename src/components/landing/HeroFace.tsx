@@ -1,4 +1,5 @@
 "use client";
+import { t, useLang } from "@/lib/i18n";
 import { useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useRef } from "react";
 import { rotationFromPose } from "@/lib/engine/geometry";
@@ -17,6 +18,7 @@ const CALLOUTS = [
 ];
 
 export function HeroFace() {
+  useLang();
   const host = useRef<HTMLDivElement>(null), glc = useRef<HTMLCanvasElement>(null), top = useRef<HTMLCanvasElement>(null);
   const still = useReducedMotion();
   const report = useMemo(() => sampleReport(), []);
@@ -68,16 +70,16 @@ export function HeroFace() {
 
   return (
     <figure className="relative">
-      <div ref={host} className="frame relative aspect-[1/1.02] w-full" role="img" aria-label="Rotating computer-generated face with landmarks, scan line and live measurements">
+      <div ref={host} className="frame relative aspect-[1/1.02] w-full" role="img" aria-label={t("Rotating computer-generated face with landmarks, scan line and live measurements")}>
         <div className="absolute inset-[8%] rounded-full bg-[radial-gradient(closest-side,rgb(91_130_255/0.13),transparent)]" />
         <canvas ref={glc} className="absolute inset-0 size-full" /><canvas ref={top} className="absolute inset-0 size-full" />
         {CALLOUTS.map((c) => (
           <div key={c.id} className={`absolute hidden w-32 -translate-y-1/2 border-warm-2/70 min-[420px]:block ${c.x > 0.5 ? "right-[1%] border-l pl-2.5" : "left-[1%] border-r pr-2.5 text-right"}`} style={{ top: `${c.y * 100}%` }}>
-            <span className="num block text-lg leading-tight">{value(c.id)}</span><span className="block text-xs text-mute">{c.name}</span>
+            <span className="num block text-lg leading-tight">{value(c.id)}</span><span className="block text-xs text-mute">{t(c.name)}</span>
           </div>
         ))}
       </div>
-      <figcaption className="mt-3 text-center text-xs text-dim">Computer-generated face, measured by the same code as your photos.</figcaption>
+      <figcaption className="mt-3 text-center text-xs text-dim">{t("Computer-generated face, measured by the same code as your photos.")}</figcaption>
     </figure>
   );
 }

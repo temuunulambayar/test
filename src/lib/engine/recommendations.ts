@@ -30,7 +30,7 @@ export function recommend(r: Report): Recommendation[] {
 
   // Grooming
   const lw = m("length-width");
-  const shapeWhy = `Your proportions are closest to the “${r.shape.name.toLowerCase()}” description. ${r.shape.reason}`;
+  const shapeWhy = `Your proportions are closest to the “${r.shape.name}” description. ${r.shape.reason}`;
   const brow = m("sym-brows"), bh = m("brow-height");
   if (brow && brow.value! > 1.6) add("brow-even", "grooming", "Even out brow shape gradually", "Tidy the brows a few hairs at a time and compare both sides at arm's length. Brow gel can align direction without removing hair.", `The two brows differ by an average of ${brow.value!.toFixed(1)}% of face width in this photo. That is common, and optional to change.`, ["sym-brows"]);
   if (bh && bh.z! < -1) add("brow-under", "grooming", "Tidy below the brow, not above", "Removing only stray hairs under the arch keeps the natural line and opens the space above the eye.", `Your brow-to-eye distance is ${bh.value!.toFixed(2)} eye widths, compared with ${bh.ref!.toFixed(2)} in the reference.`, ["brow-height"]);
@@ -58,7 +58,7 @@ export function recommend(r: Report): Recommendation[] {
 
   // Styling
   if (lw) {
-    add("hair", "styling", `Hairstyles for ${r.shape.name === "Oval" || r.shape.name === "Oblong" ? "an" : "a"} ${r.shape.name.toLowerCase()} outline`, HAIR[r.shape.name], shapeWhy, ["length-width", "jaw-width", "cheek-temple"]);
+    add("hair", "styling", `Hairstyles for the “${r.shape.name}” outline`, HAIR[r.shape.name], shapeWhy, ["length-width", "jaw-width", "cheek-temple"]);
     add("glasses-shape", "styling", "Frame shape for glasses", GLASSES[r.shape.name], shapeWhy, ["length-width", "jaw-width"]);
   }
   const ut = m("upper-third");

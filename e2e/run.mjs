@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
-const base = process.argv[2] ?? "http://localhost:3000", out = "e2e/output";
+// An optional second argument runs only the scenarios whose name contains it.
+const base = process.argv[2] ?? "http://localhost:3000", only = process.argv[3] ?? "", out = "e2e/output";
 await mkdir(out, { recursive: true });
 const PHOTOS = { "portrait.jpg": "https://storage.googleapis.com/mediapipe-assets/portrait.jpg", "business.png": "https://storage.googleapis.com/mediapipe-assets/business-person.png" };
 for (const [n, u] of Object.entries(PHOTOS)) await stat(`${out}/${n}`).catch(async () => { const r = await fetch(u); if (!r.ok) throw new Error(`${u} ${r.status}`); await writeFile(`${out}/${n}`, Buffer.from(await r.arrayBuffer())); });
@@ -72,6 +73,28 @@ const results = await Promise.allSettled([
     await p.waitForURL("**/dashboard", { timeout: 20000 }); await p.getByText("not saved, disappears on reload").waitFor(); await shot(p, "overview-2");
     await p.reload(); await p.getByText("No report open").waitFor();
   }),
+  test("German", { viewport: { width: 1440, height: 900 }, locale: "de-DE" }, async (p) => {
+    // The browser language decides on the first visit, and every visible text must have a translation.
+    const complete = (n) => german(p, n);
+    await p.goto(base); await p.getByRole("heading", { name: "Versteh dein Gesicht." }).waitFor(); await complete("home"); await shot(p, "de-home");
+    for (const u of ["/methodology", "/privacy", "/nope"]) { await p.goto(base + u); await p.waitForTimeout(400); await complete(u); }
+    await p.goto(`${base}/analyze`); await p.getByLabel("Datei für die Frontansicht").setInputFiles(`${out}/portrait.jpg`); await p.getByAltText("Vorschau der Frontansicht").waitFor();
+    await p.getByRole("checkbox").check(); await p.getByRole("button", { name: "Analyse starten" }).click(); await p.waitForURL("**/dashboard", { timeout: 20000 }); await p.waitForTimeout(1500);
+    await complete("overview"); await shot(p, "de-overview");
+    const [d] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "PDF herunterladen" }).click()]); await d.saveAs(`${out}/bericht.pdf`); await complete("pdf");
+    for (const u of ["analysis#symmetry", "analysis?m=canthal-tilt#eyes", "analysis#skin", "measurements", "recommendations", "settings", "history"]) { await p.goto(`${base}/dashboard/${u}`); await p.waitForTimeout(1000); await complete(u); await shot(p, `de-${u.replace(/\W+/g, "-")}`); }
+    await p.goto(`${base}/dashboard/measurements`); await p.getByPlaceholder("Messwerte suchen").fill("Augenabstand"); await p.getByText("Augenabstand", { exact: true }).waitFor(); await p.getByPlaceholder("Messwerte suchen").fill("");
+    const [c] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "CSV" }).click()]); await c.saveAs(`${out}/de.csv`); assert(/Augenabstand;"1,\d{4}"/.test(await readFile(`${out}/de.csv`, "utf8"))); await complete("csv");
+    await p.goto(`${base}/report`); await p.getByRole("button", { name: "Drucken" }).waitFor(); await complete("print"); await shot(p, "de-print");
+    // Switching is immediate, applies to the same saved report and survives a reload.
+    await p.goto(`${base}/dashboard`); await p.getByRole("button", { name: "English" }).click(); await p.getByRole("link", { name: "Overview" }).first().waitFor(); await p.reload(); await p.getByRole("link", { name: "Overview" }).first().waitFor();
+  }, [/404/]),
+  test("German mobile", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, async (p) => {
+    // Starts in English here, so this also covers switching by hand.
+    await p.goto(base); await p.getByRole("button", { name: "Deutsch" }).click(); await p.getByText("Versteh dein Gesicht.").waitFor(); await german(p, "home"); await p.screenshot({ path: `${out}/de-m-home.png` });
+    await p.getByRole("button", { name: "Beispiel ansehen" }).click(); await p.waitForURL("**/dashboard"); await p.waitForTimeout(1500); await german(p, "sample"); await shot(p, "de-m-dashboard");
+    for (const u of ["/analyze", "/methodology", "/dashboard/analysis", "/dashboard/measurements", "/dashboard/recommendations", "/dashboard/settings", "/report"]) { await p.goto(base + u); await p.waitForTimeout(700); await german(p, u); if (u === "/dashboard/settings" || u === "/analyze") await shot(p, `de-m${u.replace(/\W/g, "-")}`); }
+  }, [/404/]),
   test("links and landing", {}, async (p) => {
     await p.goto(base); const seen = new Set(), queue = ["/"];
     while (queue.length) { const u = queue.pop(); if (seen.has(u)) continue; seen.add(u); const r = await p.goto(base + u); assert.equal(r.status(), 200, u); await p.waitForTimeout(150); for (const h of await p.$$eval("a[href^='/']", (a) => a.map((x) => x.getAttribute("href")))) { const [path, hash] = h.split("#"); if (hash && !h.startsWith("/dashboard") && path === u) assert(await p.$(`#${hash}`), h); queue.push(path || "/"); } }
@@ -85,6 +108,7 @@ process.exit(bad ? 1 : 0);
 
 // Model start-up notes, and MediaPipe usage logs being refused by our own policy.
 async function test(name, opts, fn, allow = []) {
+  if (!name.includes(only)) return `${name} (skipped)`;
   const t = Date.now(), ctx = await browser.newContext(opts), p = (ctx.setDefaultTimeout(8000), await ctx.newPage()), errs = [], ext = [];
   p.on("console", (m) => { if (m.type() === "error" && !EXPECTED.test(m.text()) && !allow.some((a) => a.test(m.text()))) errs.push(m.text().slice(0, 300)); });
   p.on("pageerror", (e) => errs.push(e.message));
@@ -95,5 +119,7 @@ async function test(name, opts, fn, allow = []) {
   assert.deepEqual(ext, [], `${name}: outbound requests`); assert.deepEqual(errs, [], `${name}: console errors`);
   return `${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`;
 }
+/** Every text shown so far has a translation, and nothing is cut off. */
+async function german(p, n) { const m = await p.evaluate(() => [...window.__missing]); assert.deepEqual(m, [], `${n}: untranslated`); assert.equal(await p.evaluate(() => document.documentElement.lang), "de", n); await noOverflow(p, `de ${n}`); }
 async function noOverflow(p, n) { const o = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert(o <= 0, `${n} overflows by ${o}px`); }
 async function shot(p, n) { const H = await p.evaluate(() => document.body.scrollHeight); for (let y = 0; y < H; y += 600) { await p.evaluate((v) => scrollTo({ top: v, behavior: "instant" }), y); await p.waitForTimeout(90); } await p.waitForTimeout(900); await p.evaluate(() => scrollTo({ top: 0, behavior: "instant" })); await p.waitForTimeout(150); await p.screenshot({ path: `${out}/${n}.png`, fullPage: true }); }

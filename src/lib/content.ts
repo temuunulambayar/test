@@ -1,4 +1,5 @@
-import type { CategoryId, Confidence, MetricResult, ScoreId } from "./engine/types";
+import { t } from "./i18n";
+import type { CategoryId, Confidence, MetricResult, Report, ScoreId } from "./engine/types";
 import { METRIC } from "./engine/metrics";
 
 export const CATEGORIES: Record<CategoryId, { name: string; short: string; intro: string; focus: number[] | null }> = {
@@ -16,6 +17,9 @@ export const SCORE_NAMES: Record<ScoreId, string> = {
 };
 
 export const CONFIDENCE: Record<Confidence, string> = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" };
+
+/** Heading of a report. A name typed by the person is never translated. */
+export const title = (r: Report) => (r.sample || !r.label ? t(r.label || "Facial analysis") : r.label);
 
 /** Neutral position label. Never implies good or bad. */
 export function position(m: MetricResult): string {
